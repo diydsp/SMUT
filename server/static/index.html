@@ -12,8 +12,15 @@
       <h1>SMUT</h1>
       <div class="sub">Simultaneous Multi&#8209;User Tracker</div>
     </div>
-    <div class="status">
-      <label>BPM <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
+    <div class="controls">
+      <div class="prog" title="GM program">
+        <span class="k">PROG</span>
+        <button id="progDown" aria-label="program down">&minus;</button>
+        <span id="progNum">1</span>
+        <span id="progName">&mdash;</span>
+        <button id="progUp" aria-label="program up">+</button>
+      </div>
+      <label class="bpm"><span class="k">BPM</span> <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
       <span class="conn-wrap">
         <span class="dot" id="dot"></span>
         <span id="conn">connecting&hellip;</span>
@@ -29,7 +36,7 @@
   </main>
   <footer>
     <div class="hint">
-      click a step to toggle &middot; focus a step and press <kbd>&uarr;</kbd>/<kbd>&darr;</kbd> to change pitch
+      click: toggle &middot; <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot; <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot; <kbd>[</kbd><kbd>]</kbd>: on&#8209;time &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move
     </div>
   </footer>
   <script src="app.js"></script>

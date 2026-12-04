@@ -58,6 +58,10 @@ class MidiOut:
         self._send([0x80 | (channel & 0x0F), note & 0x7F, 0])
         self.active_notes.discard(note)
 
+    def program_change(self, program, channel=0):
+        program = max(0, min(127, int(program)))
+        self._send([0xC0 | (channel & 0x0F), program & 0x7F])
+
     def all_notes_off(self, channel=0):
         for note in list(self.active_notes):
             self.note_off(note, channel)
