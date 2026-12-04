@@ -2,14 +2,16 @@ from threading import RLock
 
 
 class Step:
-    __slots__ = ("note", "enabled", "velocity", "on_time")
+    __slots__ = ("note", "enabled", "velocity", "on_time", "microtiming")
 
     def __init__(self, note: int = 60, enabled: bool = False,
-                 velocity: int = 7, on_time: float = 0.9):
+                 velocity: int = 7, on_time: float = 0.9,
+                 microtiming: int = 0):
         self.note = note
         self.enabled = enabled
-        self.velocity = velocity  # 1..9, maps linearly to MIDI 1..127
-        self.on_time = on_time    # in step units, 0.1 resolution, clamped 0.1..4.0
+        self.velocity = velocity       # 1..9, maps linearly to MIDI 1..127
+        self.on_time = on_time         # in step units, 0.1 resolution, 0.1..4.0
+        self.microtiming = microtiming  # -6..+6, in 1/12-step units (±½ step)
 
     def to_dict(self):
         return {
@@ -17,6 +19,7 @@ class Step:
             "enabled": self.enabled,
             "velocity": self.velocity,
             "on_time": round(self.on_time, 1),
+            "microtiming": self.microtiming,
         }
 
 

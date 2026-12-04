@@ -115,6 +115,14 @@ def _handle_edit(msg: dict) -> bool:
                 s = song.steps[step]
                 s.velocity = max(1, min(9, s.velocity + delta))
                 return True
+    elif t == "nudge_microtiming":
+        step = int(msg["step"])
+        delta = int(msg["delta"])
+        with song.lock:
+            if 0 <= step < len(song.steps):
+                s = song.steps[step]
+                s.microtiming = max(-6, min(6, s.microtiming + delta))
+                return True
     elif t == "nudge_on_time":
         step = int(msg["step"])
         delta = float(msg["delta"])

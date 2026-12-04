@@ -28,15 +28,28 @@
     </div>
   </header>
   <main>
-    <section id="track" aria-label="sequencer"></section>
+    <section class="track-panel" aria-label="sequencer">
+      <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <g id="vizGrid"></g>
+        <g id="vizNotes"></g>
+        <line id="vizPlayhead" x1="0" y1="0" x2="0" y2="24"></line>
+      </svg>
+      <div id="track"></div>
+    </section>
     <aside id="inspiration">
       <div class="label">inspiration</div>
       <img id="inspImg" alt="random image for musical inspiration">
     </aside>
   </main>
+  <div id="selInfo" class="sel-info">&nbsp;</div>
   <footer>
     <div class="hint">
-      click: toggle &middot; <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot; <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot; <kbd>[</kbd><kbd>]</kbd>: on&#8209;time &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move
+      click: select &middot; click again / <kbd>space</kbd>: toggle &middot;
+      <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot;
+      <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot;
+      <kbd>[</kbd><kbd>]</kbd>: on&#8209;time &middot;
+      <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: microtiming &middot;
+      <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move
     </div>
   </footer>
   <script src="app.js"></script>

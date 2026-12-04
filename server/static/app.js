@@ -1,10 +1,10 @@
+const SVG_NS = 'http://www.w3.org/2000/svg';
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 function noteName(n) {
   const oct = Math.floor(n / 12) - 1;
   return NOTE_NAMES[n % 12] + oct;
 }
 
-// General MIDI program names, index 0..127
 const GM_INSTRUMENTS = [
   "Acoustic Grand Piano","Bright Acoustic Piano","Electric Grand Piano","Honky-tonk Piano",
   "Electric Piano 1","Electric Piano 2","Harpsichord","Clavi",
@@ -39,6 +39,10 @@ const progNumEl     = document.getElementById('progNum');
 const progNameEl    = document.getElementById('progName');
 const progUpBtn     = document.getElementById('progUp');
 const progDownBtn   = document.getElementById('progDown');
+const selInfoEl     = document.getElementById('selInfo');
+const vizGridG      = document.getElementById('vizGrid');
+const vizNotesG     = document.getElementById('vizNotes');
+const vizPlayhead   = document.getElementById('vizPlayhead');
 
 let ws = null;
 let state = null;
@@ -58,13 +62,29 @@ function buildCells(count) {
       <div class="meta"><span class="vel">v&mdash;</span><span class="ontime">t&mdash;</span></div>
       <div class="idx">${String(i + 1).padStart(2, '0')}</div>
     `;
-    cell.addEventListener('click', () => { cell.focus(); send({ type: 'toggle', step: i }); });
+
+    // click: first click selects, second (on already-focused) toggles
+    cell.addEventListener('mousedown', () => {
+      cell._wasFocused = (document.activeElement === cell);
+    });
+    cell.addEventListener('click', () => {
+      if (cell._wasFocused) send({ type: 'toggle', step: i });
+      // else: just gained focus — no toggle
+    });
+
+    cell.addEventListener('focus', updateSelInfo);
+    cell.addEventListener('blur',  updateSelInfo);
+
     cell.addEventListener('keydown', (e) => {
       if (!state) return;
       if (e.key === 'ArrowUp' && e.shiftKey) {
         send({ type: 'nudge_velocity', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowDown' && e.shiftKey) {
         send({ type: 'nudge_velocity', step: i, delta: -1 }); e.preventDefault();
+      } else if (e.key === 'ArrowLeft' && e.shiftKey) {
+        send({ type: 'nudge_microtiming', step: i, delta: -1 }); e.preventDefault();
+      } else if (e.key === 'ArrowRight' && e.shiftKey) {
+        send({ type: 'nudge_microtiming', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowUp') {
         send({ type: 'nudge_note', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowDown') {
@@ -84,6 +104,49 @@ function buildCells(count) {
     track.appendChild(cell);
     cells.push(cell);
   }
+  renderVizGrid();
+}
+
+function renderVizGrid() {
+  vizGridG.innerHTML = '';
+  for (let i = 1; i < 16; i++) {
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', i * 10);
+    line.setAttribute('x2', i * 10);
+    line.setAttribute('y1', 0);
+    line.setAttribute('y2', 24);
+    line.setAttribute('class', i % 4 === 0 ? 'vizBeat' : 'vizStep');
+    vizGridG.appendChild(line);
+  }
+}
+
+function renderVizNotes() {
+  if (!state) return;
+  vizNotesG.innerHTML = '';
+  for (let i = 0; i < state.steps.length; i++) {
+    const s = state.steps[i];
+    if (!s.enabled) continue;
+    const mt = s.microtiming ?? 0;
+    const x = i * 10 + (mt / 12) * 10;
+    const w = Math.max(0.6, Number(s.on_time) * 10);
+    const h = (s.velocity / 9) * 22;   // 2.4..22
+    const y = 23 - h;
+    const r = document.createElementNS(SVG_NS, 'rect');
+    r.setAttribute('x', x);
+    r.setAttribute('y', y);
+    r.setAttribute('width', w);
+    r.setAttribute('height', h);
+    r.setAttribute('rx', 0.5);
+    r.setAttribute('ry', 0.5);
+    r.setAttribute('class', 'vizNote');
+    vizNotesG.appendChild(r);
+  }
+}
+
+function setVizPlayhead(step) {
+  const x = step * 10 + 5;
+  vizPlayhead.setAttribute('x1', x);
+  vizPlayhead.setAttribute('x2', x);
 }
 
 function renderState() {
@@ -101,13 +164,38 @@ function renderState() {
   const prog = (state.program ?? 0);
   progNumEl.textContent = String(prog + 1);
   progNameEl.textContent = GM_INSTRUMENTS[prog] || '';
+  renderVizNotes();
+  updateSelInfo();
 }
 
 function updatePlayhead(step) {
-  if (playingStep === step) return;
-  if (playingStep >= 0 && cells[playingStep]) cells[playingStep].classList.remove('playing');
-  playingStep = step;
-  if (cells[step]) cells[step].classList.add('playing');
+  if (playingStep !== step) {
+    if (playingStep >= 0 && cells[playingStep]) cells[playingStep].classList.remove('playing');
+    playingStep = step;
+    if (cells[step]) cells[step].classList.add('playing');
+  }
+  setVizPlayhead(step);
+}
+
+function updateSelInfo() {
+  const ae = document.activeElement;
+  if (!state || !ae || !ae.classList || !ae.classList.contains('cell')) {
+    selInfoEl.classList.add('empty');
+    selInfoEl.textContent = ' ';
+    return;
+  }
+  const i = parseInt(ae.dataset.step, 10);
+  const s = state.steps[i];
+  if (!s) { selInfoEl.classList.add('empty'); selInfoEl.textContent = ' '; return; }
+  const mt = s.microtiming >= 0 ? '+' + s.microtiming : String(s.microtiming);
+  selInfoEl.classList.remove('empty');
+  selInfoEl.textContent =
+    `step ${String(i+1).padStart(2,'0')}   ` +
+    `${s.enabled ? 'ON ' : 'off'}   ` +
+    `note ${noteName(s.note)}   ` +
+    `vel ${s.velocity}   ` +
+    `on-time ${Number(s.on_time).toFixed(1)}   ` +
+    `μ ${mt}`;  // μ
 }
 
 function send(msg) {
@@ -156,4 +244,6 @@ function refreshInspiration() {
 refreshInspiration();
 setInterval(refreshInspiration, 60_000);
 
+renderVizGrid();
+updateSelInfo();
 connect();
