@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMUT</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>SMUT</h1>
+      <div class="sub">Simultaneous Multi&#8209;User Tracker</div>
+    </div>
+    <div class="status">
+      <label>BPM <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
+      <span class="conn-wrap">
+        <span class="dot" id="dot"></span>
+        <span id="conn">connecting&hellip;</span>
+      </span>
+    </div>
+  </header>
+  <main>
+    <section id="track" aria-label="sequencer"></section>
+    <aside id="inspiration">
+      <div class="label">inspiration</div>
+      <img id="inspImg" alt="random image for musical inspiration">
+    </aside>
+  </main>
+  <footer>
+    <div class="hint">
+      click a step to toggle &middot; focus a step and press <kbd>&uarr;</kbd>/<kbd>&darr;</kbd> to change pitch
+    </div>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
