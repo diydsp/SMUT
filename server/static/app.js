@@ -42,11 +42,37 @@ const progDownBtn   = document.getElementById('progDown');
 const selInfoEl     = document.getElementById('selInfo');
 const vizGridG      = document.getElementById('vizGrid');
 const vizNotesG     = document.getElementById('vizNotes');
+const vizCursor     = document.getElementById('vizCursor');
 const vizPlayhead   = document.getElementById('vizPlayhead');
+const btnPlay       = document.getElementById('btnPlay');
+const btnPause      = document.getElementById('btnPause');
+const btnStop       = document.getElementById('btnStop');
+const transportState = document.getElementById('transportState');
+const listenBtn     = document.getElementById('listenBtn');
+const bitrateEl     = document.getElementById('bitrate');
+const gainCaptureEl = document.getElementById('gainCapture');
+const gainSynthEl   = document.getElementById('gainSynth');
+const muteCaptureEl = document.getElementById('muteCapture');
+const muteSynthEl   = document.getElementById('muteSynth');
+const gainCaptureValEl = document.getElementById('gainCaptureVal');
+const gainSynthValEl   = document.getElementById('gainSynthVal');
+const descCaptureEl = document.getElementById('descCapture');
+const descSynthEl   = document.getElementById('descSynth');
+const soundfontSelectEl = document.getElementById('soundfontSelect');
+const captureModeEl = document.getElementById('captureMode');
+const midiLocalEl   = document.getElementById('midiLocal');
+const midiLocalLabelEl = document.getElementById('midiLocalLabel');
+const usbMidiEnabledEl = document.getElementById('usbMidiEnabled');
+const usbMidiLabelEl   = document.getElementById('usbMidiLabel');
+const usbMidiPortEl    = document.getElementById('usbMidiPort');
+const usbMidiChannelEl = document.getElementById('usbMidiChannel');
+const usbMidiHintEl    = document.getElementById('usbMidiHint');
 
 let ws = null;
 let state = null;
+let transport = { playing: true, step: 0 };
 let playingStep = -1;
+let focusedStep = -1;
 let cells = [];
 
 function buildCells(count) {
@@ -63,40 +89,47 @@ function buildCells(count) {
       <div class="idx">${String(i + 1).padStart(2, '0')}</div>
     `;
 
-    // click: first click selects, second (on already-focused) toggles
     cell.addEventListener('mousedown', () => {
       cell._wasFocused = (document.activeElement === cell);
     });
     cell.addEventListener('click', () => {
       if (cell._wasFocused) send({ type: 'toggle', step: i });
-      // else: just gained focus — no toggle
     });
 
-    cell.addEventListener('focus', updateSelInfo);
-    cell.addEventListener('blur',  updateSelInfo);
+    cell.addEventListener('focus', updateFocus);
+    cell.addEventListener('blur',  updateFocus);
 
     cell.addEventListener('keydown', (e) => {
       if (!state) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      // Vertical: pitch (plain), velocity (shift).
       if (e.key === 'ArrowUp' && e.shiftKey) {
         send({ type: 'nudge_velocity', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowDown' && e.shiftKey) {
         send({ type: 'nudge_velocity', step: i, delta: -1 }); e.preventDefault();
-      } else if (e.key === 'ArrowLeft' && e.shiftKey) {
-        send({ type: 'nudge_microtiming', step: i, delta: -1 }); e.preventDefault();
-      } else if (e.key === 'ArrowRight' && e.shiftKey) {
-        send({ type: 'nudge_microtiming', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowUp') {
         send({ type: 'nudge_note', step: i, delta: +1 }); e.preventDefault();
       } else if (e.key === 'ArrowDown') {
         send({ type: 'nudge_note', step: i, delta: -1 }); e.preventDefault();
-      } else if (e.key === ']') {
-        send({ type: 'nudge_on_time', step: i, delta: +0.1 }); e.preventDefault();
-      } else if (e.key === '[') {
+      // Horizontal: move (plain), length (shift), microtiming (ctrl).
+      } else if (e.key === 'ArrowLeft' && ctrl) {
+        send({ type: 'nudge_microtiming', step: i, delta: -1 }); e.preventDefault();
+      } else if (e.key === 'ArrowRight' && ctrl) {
+        send({ type: 'nudge_microtiming', step: i, delta: +1 }); e.preventDefault();
+      } else if (e.key === 'ArrowLeft' && e.shiftKey) {
         send({ type: 'nudge_on_time', step: i, delta: -0.1 }); e.preventDefault();
+      } else if (e.key === 'ArrowRight' && e.shiftKey) {
+        send({ type: 'nudge_on_time', step: i, delta: +0.1 }); e.preventDefault();
       } else if (e.key === 'ArrowRight') {
         (cells[(i + 1) % cells.length] || cell).focus(); e.preventDefault();
       } else if (e.key === 'ArrowLeft') {
         (cells[(i - 1 + cells.length) % cells.length] || cell).focus(); e.preventDefault();
+      // Octave up/down. Ctrl+PgUp/PgDn is browser tab-switch; shift is free,
+      // but plain works everywhere so that's what we bind.
+      } else if (e.key === 'PageUp' && !ctrl) {
+        send({ type: 'nudge_note', step: i, delta: +12 }); e.preventDefault();
+      } else if (e.key === 'PageDown' && !ctrl) {
+        send({ type: 'nudge_note', step: i, delta: -12 }); e.preventDefault();
       } else if (e.key === ' ' || e.key === 'Enter') {
         send({ type: 'toggle', step: i }); e.preventDefault();
       }
@@ -129,7 +162,7 @@ function renderVizNotes() {
     const mt = s.microtiming ?? 0;
     const x = i * 10 + (mt / 12) * 10;
     const w = Math.max(0.6, Number(s.on_time) * 10);
-    const h = (s.velocity / 9) * 22;   // 2.4..22
+    const h = (s.velocity / 9) * 22;
     const y = 23 - h;
     const r = document.createElementNS(SVG_NS, 'rect');
     r.setAttribute('x', x);
@@ -138,15 +171,34 @@ function renderVizNotes() {
     r.setAttribute('height', h);
     r.setAttribute('rx', 0.5);
     r.setAttribute('ry', 0.5);
-    r.setAttribute('class', 'vizNote');
+    r.setAttribute('class', 'vizNote' + (i === focusedStep ? ' focused' : ''));
     vizNotesG.appendChild(r);
   }
+}
+
+function renderVizCursor() {
+  if (focusedStep < 0) {
+    vizCursor.setAttribute('visibility', 'hidden');
+    return;
+  }
+  vizCursor.setAttribute('visibility', 'visible');
+  vizCursor.setAttribute('x', focusedStep * 10 + 0.3);
+  vizCursor.setAttribute('width', 9.4);
 }
 
 function setVizPlayhead(step) {
   const x = step * 10 + 5;
   vizPlayhead.setAttribute('x1', x);
   vizPlayhead.setAttribute('x2', x);
+}
+
+function updateFocus() {
+  const ae = document.activeElement;
+  focusedStep = (ae && ae.classList && ae.classList.contains('cell'))
+    ? parseInt(ae.dataset.step, 10) : -1;
+  renderVizNotes();
+  renderVizCursor();
+  updateSelInfo();
 }
 
 function renderState() {
@@ -178,24 +230,31 @@ function updatePlayhead(step) {
 }
 
 function updateSelInfo() {
-  const ae = document.activeElement;
-  if (!state || !ae || !ae.classList || !ae.classList.contains('cell')) {
+  if (!state || focusedStep < 0) {
     selInfoEl.classList.add('empty');
     selInfoEl.textContent = ' ';
     return;
   }
-  const i = parseInt(ae.dataset.step, 10);
-  const s = state.steps[i];
+  const s = state.steps[focusedStep];
   if (!s) { selInfoEl.classList.add('empty'); selInfoEl.textContent = ' '; return; }
   const mt = s.microtiming >= 0 ? '+' + s.microtiming : String(s.microtiming);
   selInfoEl.classList.remove('empty');
   selInfoEl.textContent =
-    `step ${String(i+1).padStart(2,'0')}   ` +
+    `step ${String(focusedStep+1).padStart(2,'0')}   ` +
     `${s.enabled ? 'ON ' : 'off'}   ` +
     `note ${noteName(s.note)}   ` +
     `vel ${s.velocity}   ` +
     `on-time ${Number(s.on_time).toFixed(1)}   ` +
-    `μ ${mt}`;  // μ
+    `μ ${mt}`;
+}
+
+function applyTransport(t) {
+  if (!t) return;
+  transport = t;
+  transportState.textContent = t.playing ? 'playing' : 'paused';
+  btnPlay.classList.toggle('active', t.playing);
+  btnPause.classList.toggle('active', !t.playing);
+  if (!t.playing) updatePlayhead(t.step);
 }
 
 function send(msg) {
@@ -220,9 +279,18 @@ function connect() {
     if (msg.type === 'state') {
       state = msg.song;
       if (!cells.length) buildCells(state.num_steps || state.steps.length);
+      if (msg.transport) applyTransport(msg.transport);
+      if (msg.audio) applyAudio(msg.audio);
+      if (msg.routing) applyRouting(msg.routing);
       renderState();
     } else if (msg.type === 'tick') {
       updatePlayhead(msg.step);
+    } else if (msg.type === 'transport') {
+      applyTransport({ playing: msg.playing, step: msg.step });
+    } else if (msg.type === 'audio') {
+      applyAudio(msg.audio);
+    } else if (msg.type === 'routing') {
+      applyRouting(msg);
     }
   };
 }
@@ -234,6 +302,259 @@ bpmEl.addEventListener('change', () => {
 
 progUpBtn.addEventListener('click',   () => send({ type: 'nudge_program', delta: +1 }));
 progDownBtn.addEventListener('click', () => send({ type: 'nudge_program', delta: -1 }));
+
+btnPlay.addEventListener('click',  () => send({ type: 'transport', action: 'play'  }));
+btnPause.addEventListener('click', () => send({ type: 'transport', action: 'pause' }));
+btnStop.addEventListener('click',  () => send({ type: 'transport', action: 'stop'  }));
+
+// --- audio stream (listen button) ---
+const audioEl = new Audio();
+audioEl.preload = 'none';
+
+function setListenActive(active) {
+  if (active) {
+    listenBtn.classList.add('active');
+    listenBtn.innerHTML = '🔇 mute';
+  } else {
+    listenBtn.classList.remove('active');
+    listenBtn.innerHTML = '🔈 listen';
+  }
+}
+
+function stopListening() {
+  try { audioEl.pause(); } catch {}
+  try { audioEl.removeAttribute('src'); audioEl.load(); } catch {}
+  setListenActive(false);
+}
+
+listenBtn.addEventListener('click', () => {
+  if (listenBtn.classList.contains('active')) {
+    stopListening();
+  } else {
+    audioEl.src = '/audio?t=' + Date.now();
+    audioEl.play()
+      .then(() => setListenActive(true))
+      .catch(err => {
+        console.error('[stream] play failed', err);
+        setListenActive(false);
+      });
+  }
+});
+
+audioEl.addEventListener('ended', () => setListenActive(false));
+audioEl.addEventListener('error', () => {
+  if (listenBtn.classList.contains('active')) {
+    setTimeout(() => {
+      audioEl.src = '/audio?t=' + Date.now();
+      audioEl.play().catch(() => setListenActive(false));
+    }, 1500);
+  }
+});
+
+// local gain commit guard so dragging the slider doesn't echo-flood
+let _localMixerEdit = { capture: 0, synth: 0 };
+
+function applyAudio(a) {
+  if (!a) return;
+  if (a.available) {
+    listenBtn.disabled = false;
+    bitrateEl.disabled = false;
+    const src = a.source ? ` — ${a.source}` : '';
+    listenBtn.title = `Listen (${a.bitrate_kbps} kbps MP3${src})`;
+  } else {
+    listenBtn.disabled = true;
+    bitrateEl.disabled = true;
+    listenBtn.title = `Audio unavailable: ${a.error || 'unknown'}`;
+    stopListening();
+  }
+  if (a.bitrate_kbps && !bitrateEl.matches(':focus')) {
+    bitrateEl.value = String(a.bitrate_kbps);
+  }
+  if (a.channels) applyMixerChannels(a.channels);
+  if (a.capture_mode && !captureModeEl.matches(':focus')) {
+    captureModeEl.value = a.capture_mode;
+  }
+}
+
+function applyRouting(r) {
+  if (!r) return;
+  if (typeof r.midi_local === 'boolean') {
+    midiLocalEl.checked = r.midi_local;
+    midiLocalLabelEl.textContent = r.midi_local ? 'on' : 'off';
+  }
+  if (r.usb_midi) applyUsbMidi(r.usb_midi);
+}
+
+function applyUsbMidi(u) {
+  // Enable toggle
+  if (!usbMidiEnabledEl.matches(':focus')) {
+    usbMidiEnabledEl.checked = !!u.enabled;
+  }
+  usbMidiLabelEl.textContent = u.enabled ? 'on' : 'off';
+  // Port list — only rebuild when it actually changes.
+  const ports = u.ports || [];
+  const prev = Array.from(usbMidiPortEl.options).map(o => o.value).join('|');
+  const next = ports.map(p => String(p.index)).join('|');
+  if (prev !== next) {
+    usbMidiPortEl.innerHTML = '';
+    if (!ports.length) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = '(no port)';
+      usbMidiPortEl.appendChild(o);
+    } else {
+      for (const p of ports) {
+        const o = document.createElement('option');
+        o.value = String(p.index);
+        o.textContent = p.name + (p.index === -1 ? ' (mapper)' : '');
+        usbMidiPortEl.appendChild(o);
+      }
+    }
+  }
+  if (!usbMidiPortEl.matches(':focus')) {
+    if (u.device_index != null) {
+      usbMidiPortEl.value = String(u.device_index);
+    } else {
+      // Nothing open yet — default-pick a real USB MIDI port over the mapper
+      // so the enable switch does the right thing on first flip.
+      const prefer = ports.find(p => /usb\s*midi/i.test(p.name));
+      if (prefer) usbMidiPortEl.value = String(prefer.index);
+    }
+  }
+  usbMidiPortEl.disabled = !u.available || ports.length === 0;
+  // Channel 1..16 (0-indexed under the hood)
+  if (!usbMidiChannelEl.options.length) {
+    for (let ch = 0; ch < 16; ch++) {
+      const o = document.createElement('option');
+      o.value = String(ch); o.textContent = String(ch + 1);
+      usbMidiChannelEl.appendChild(o);
+    }
+  }
+  if (!usbMidiChannelEl.matches(':focus') && typeof u.channel === 'number') {
+    usbMidiChannelEl.value = String(u.channel);
+  }
+  // Hint tooltip gets the actual device name / error
+  if (u.error) {
+    usbMidiHintEl.title = 'USB MIDI: ' + u.error;
+    usbMidiHintEl.style.color = 'var(--bad)';
+  } else if (u.device_name) {
+    usbMidiHintEl.title = 'USB MIDI out → ' + u.device_name + ' (ch ' + (u.channel + 1) + ')';
+    usbMidiHintEl.style.color = '';
+  } else if (!u.available) {
+    usbMidiHintEl.title = 'USB MIDI output is Windows-only (winmm).';
+    usbMidiHintEl.style.color = 'var(--muted)';
+  } else {
+    usbMidiHintEl.title = 'Pick a port, flip the switch.';
+    usbMidiHintEl.style.color = '';
+  }
+}
+
+captureModeEl.addEventListener('change', () => {
+  send({ type: 'capture', mode: captureModeEl.value });
+});
+soundfontSelectEl.addEventListener('change', () => {
+  if (soundfontSelectEl.value) {
+    send({ type: 'soundfont', filename: soundfontSelectEl.value });
+  }
+});
+midiLocalEl.addEventListener('change', () => {
+  midiLocalLabelEl.textContent = midiLocalEl.checked ? 'on' : 'off';
+  send({ type: 'midi_local', enabled: midiLocalEl.checked });
+});
+
+usbMidiEnabledEl.addEventListener('change', () => {
+  usbMidiLabelEl.textContent = usbMidiEnabledEl.checked ? 'on' : 'off';
+  send({ type: 'usb_midi', enabled: usbMidiEnabledEl.checked });
+});
+usbMidiPortEl.addEventListener('change', () => {
+  const idx = parseInt(usbMidiPortEl.value, 10);
+  if (!isNaN(idx)) send({ type: 'usb_midi', device_index: idx });
+});
+usbMidiChannelEl.addEventListener('change', () => {
+  const ch = parseInt(usbMidiChannelEl.value, 10);
+  if (!isNaN(ch)) send({ type: 'usb_midi', channel: ch });
+});
+
+function applyMixerChannels(chans) {
+  applyChannel('capture', chans.capture, gainCaptureEl, gainCaptureValEl, muteCaptureEl, descCaptureEl);
+  applyChannel('synth',   chans.synth,   gainSynthEl,   gainSynthValEl,   muteSynthEl,   descSynthEl);
+  applySoundfontList(chans.synth);
+}
+
+function applySoundfontList(synth) {
+  if (!synth) return;
+  const fonts = synth.soundfonts || [];
+  const current = synth.soundfont || '';
+  // Only rebuild options when the list actually changes; keeps focus clean.
+  const prevOpts = Array.from(soundfontSelectEl.options).map(o => o.value).join('|');
+  const nextOpts = fonts.join('|');
+  if (prevOpts !== nextOpts) {
+    soundfontSelectEl.innerHTML = '';
+    if (!fonts.length) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = '(none)';
+      soundfontSelectEl.appendChild(o);
+    } else {
+      for (const name of fonts) {
+        const o = document.createElement('option');
+        o.value = name; o.textContent = name;
+        soundfontSelectEl.appendChild(o);
+      }
+    }
+  }
+  if (current && soundfontSelectEl.value !== current && !soundfontSelectEl.matches(':focus')) {
+    soundfontSelectEl.value = current;
+  }
+  // Disable when fluid unavailable AND we have no files to hot-load into it.
+  soundfontSelectEl.disabled = (!synth.available && fonts.length === 0);
+  // When fluid is available, descSynth would just duplicate the dropdown label.
+  descSynthEl.textContent = synth.available ? '' : (synth.error || '');
+}
+
+function applyChannel(name, ch, slider, valEl, muteBtn, descEl) {
+  if (!ch) return;
+  const chanEl = document.querySelector(`.chan[data-channel="${name}"]`);
+  const now = performance.now();
+  // Don't clobber a value the user is actively dragging.
+  if (now - _localMixerEdit[name] > 400 && !slider.matches(':active')) {
+    slider.value = String(Math.round(ch.gain * 100));
+    valEl.textContent = Number(ch.gain).toFixed(2);
+  }
+  muteBtn.classList.toggle('on', !!ch.mute);
+  if (ch.desc) descEl.textContent = ch.desc;
+  if (ch.error) descEl.textContent = ch.error;
+  descEl.classList.toggle('unavailable', !ch.available && !!ch.error);
+  if (chanEl) chanEl.classList.toggle('disabled', ch.available === false);
+}
+
+function sendMixer(channel, patch) {
+  _localMixerEdit[channel] = performance.now();
+  send(Object.assign({ type: 'mixer', channel }, patch));
+}
+
+gainCaptureEl.addEventListener('input', () => {
+  const g = parseInt(gainCaptureEl.value, 10) / 100;
+  gainCaptureValEl.textContent = g.toFixed(2);
+  sendMixer('capture', { gain: g });
+});
+gainSynthEl.addEventListener('input', () => {
+  const g = parseInt(gainSynthEl.value, 10) / 100;
+  gainSynthValEl.textContent = g.toFixed(2);
+  sendMixer('synth', { gain: g });
+});
+muteCaptureEl.addEventListener('click', () => {
+  const nowOn = !muteCaptureEl.classList.contains('on');
+  muteCaptureEl.classList.toggle('on', nowOn);
+  sendMixer('capture', { mute: nowOn });
+});
+muteSynthEl.addEventListener('click', () => {
+  const nowOn = !muteSynthEl.classList.contains('on');
+  muteSynthEl.classList.toggle('on', nowOn);
+  sendMixer('synth', { mute: nowOn });
+});
+bitrateEl.addEventListener('change', () => {
+  const kbps = parseInt(bitrateEl.value, 10);
+  if (!isNaN(kbps)) send({ type: 'bitrate', kbps });
+});
 
 // Inspiration image: refreshed once per minute from picsum.photos
 const inspImg = document.getElementById('inspImg');

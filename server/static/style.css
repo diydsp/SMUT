@@ -121,6 +121,49 @@ h1 {
   font-size: 12px;
 }
 
+.listen-btn {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 5px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: 1px;
+}
+.listen-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.listen-btn.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.listen-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bitrate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.bitrate select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+  border-radius: 4px;
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.bitrate select:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .conn-wrap { display: inline-flex; align-items: center; gap: 8px; }
 
 .dot {
@@ -137,7 +180,7 @@ h1 {
 
 main {
   display: flex;
-  padding: 24px 24px 12px;
+  padding: 20px 24px 12px;
   gap: 28px;
   align-items: flex-start;
 }
@@ -147,7 +190,44 @@ main {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+/* -------- transport bar -------- */
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.transport-btn {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: ui-monospace, Consolas, monospace;
+  line-height: 1;
+  min-width: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.transport-btn:hover { background: var(--panel-2); color: var(--text); }
+.transport-btn.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.transport-state {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  font-family: ui-monospace, Consolas, monospace;
 }
 
 /* -------- SVG visualization -------- */
@@ -164,6 +244,16 @@ main {
 .vizNote {
   fill: var(--on-border);
   opacity: 0.85;
+}
+.vizNote.focused {
+  fill: var(--focus);
+  opacity: 1;
+}
+#vizCursor {
+  fill: rgba(134, 225, 255, 0.07);
+  stroke: var(--focus);
+  stroke-width: 0.35;
+  stroke-dasharray: 1,0.6;
 }
 #vizPlayhead {
   stroke: var(--accent);
@@ -197,7 +287,6 @@ main {
   border-color: var(--on-border);
 }
 
-/* FOCUS — the "under edit" indicator, cool-tone so it never fights the amber playhead */
 .cell:focus {
   outline: none;
   background: #22262f;
@@ -249,7 +338,6 @@ main {
 }
 .cell.on .idx { color: #a9c7dd; }
 
-/* beat marker every 4 steps */
 .cell:nth-child(4n+1) { border-left: 2px solid var(--accent-dim); }
 
 #inspiration {
@@ -273,7 +361,212 @@ main {
   border: 1px solid var(--border);
 }
 
-/* -------- selection info bar -------- */
+/* -------- mini-mixer -------- */
+.mixer {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  margin-top: 4px;
+  background: #11131a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.mixer-title {
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: var(--muted);
+  font-family: ui-monospace, Consolas, monospace;
+}
+.chan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.chan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--muted);
+  font-family: ui-monospace, Consolas, monospace;
+}
+.chan-label { color: var(--text); font-weight: 600; letter-spacing: 2px; }
+.chan-desc {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+  text-align: right;
+}
+.chan-desc.unavailable { color: var(--bad); }
+.chan-sf-select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  max-width: 60%;
+}
+.chan-sf-select:disabled { opacity: 0.5; cursor: not-allowed; }
+.chan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chan.disabled .gain,
+.chan.disabled .mute-btn,
+.chan.disabled .gain-val {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.gain {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.gain-val {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 32px;
+  text-align: right;
+}
+.mute-btn {
+  width: 26px;
+  height: 22px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mute-btn:hover { background: var(--panel-2); color: var(--text); }
+.mute-btn.on {
+  background: #4d1f21;
+  color: #ffb3b4;
+  border-color: var(--bad);
+}
+
+/* -------- routing row -------- */
+.routing {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  padding: 8px 14px;
+  margin-top: 4px;
+  background: #11131a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  flex-wrap: wrap;
+}
+.routing-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.routing .k {
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--muted);
+}
+.routing select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.routing .hint {
+  color: var(--muted);
+  cursor: help;
+  font-size: 13px;
+}
+
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.switch input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 32px;
+  height: 18px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  position: relative;
+  cursor: pointer;
+  transition: background 120ms;
+  margin: 0;
+}
+.switch input::after {
+  content: '';
+  position: absolute;
+  top: 1px; left: 1px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: left 120ms, background 120ms;
+}
+.switch input:checked {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+.switch input:checked::after {
+  left: 15px;
+  background: var(--accent);
+}
+.switch-label {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  min-width: 20px;
+}
+.switch input:checked ~ .switch-label { color: var(--accent); }
+
+/* USB MIDI row extras */
+.routing #usbMidiPort {
+  max-width: 180px;
+  font-size: 11px;
+}
+.routing #usbMidiPort:disabled { opacity: 0.5; cursor: not-allowed; }
+.usb-ch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.usb-ch select {
+  font-size: 11px;
+  padding: 2px 4px;
+  min-width: 40px;
+}
+
 .sel-info {
   padding: 10px 24px;
   color: var(--text);

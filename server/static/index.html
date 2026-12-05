@@ -21,6 +21,20 @@
         <button id="progUp" aria-label="program up">+</button>
       </div>
       <label class="bpm"><span class="k">BPM</span> <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
+      <button id="listenBtn" class="listen-btn" title="Listen to the stream" disabled>&#128264; listen</button>
+      <label class="bitrate" title="Stream bitrate">
+        <span class="k">BR</span>
+        <select id="bitrate" disabled>
+          <option value="64">64</option>
+          <option value="96">96</option>
+          <option value="128" selected>128</option>
+          <option value="160">160</option>
+          <option value="192">192</option>
+          <option value="256">256</option>
+          <option value="320">320</option>
+        </select>
+        <span class="k">kbps</span>
+      </label>
       <span class="conn-wrap">
         <span class="dot" id="dot"></span>
         <span id="conn">connecting&hellip;</span>
@@ -29,12 +43,85 @@
   </header>
   <main>
     <section class="track-panel" aria-label="sequencer">
+      <div class="transport">
+        <button id="btnPlay" class="transport-btn" title="Play" aria-label="play">&#9654;</button>
+        <button id="btnPause" class="transport-btn" title="Pause" aria-label="pause">&#10073;&#10073;</button>
+        <button id="btnStop" class="transport-btn" title="Stop (pause + rewind)" aria-label="stop">&#9632;</button>
+        <span id="transportState" class="transport-state">&mdash;</span>
+      </div>
       <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <g id="vizGrid"></g>
+        <rect id="vizCursor" x="0" y="0.5" width="10" height="23" visibility="hidden"></rect>
         <g id="vizNotes"></g>
         <line id="vizPlayhead" x1="0" y1="0" x2="0" y2="24"></line>
       </svg>
       <div id="track"></div>
+      <div id="mixer" class="mixer" aria-label="mini-mixer">
+        <div class="mixer-title">MIXER</div>
+        <div class="chan" data-channel="capture">
+          <div class="chan-head">
+            <span class="chan-label">A &middot; capture</span>
+            <span class="chan-desc" id="descCapture">&mdash;</span>
+          </div>
+          <div class="chan-row">
+            <input type="range" min="0" max="150" step="1" value="100" class="gain" id="gainCapture">
+            <span class="gain-val" id="gainCaptureVal">1.00</span>
+            <button class="mute-btn" id="muteCapture" title="mute A">M</button>
+          </div>
+        </div>
+        <div class="chan" data-channel="synth">
+          <div class="chan-head">
+            <span class="chan-label">B &middot; synth</span>
+            <select id="soundfontSelect" class="chan-sf-select" title="SoundFont">
+              <option value="">&mdash;</option>
+            </select>
+            <span class="chan-desc" id="descSynth"></span>
+          </div>
+          <div class="chan-row">
+            <input type="range" min="0" max="150" step="1" value="90" class="gain" id="gainSynth">
+            <span class="gain-val" id="gainSynthVal">0.90</span>
+            <button class="mute-btn" id="muteSynth" title="mute B">M</button>
+          </div>
+        </div>
+      </div>
+      <div class="routing" aria-label="signal routing">
+        <div class="routing-cell">
+          <span class="k">CAPTURE&nbsp;SRC</span>
+          <select id="captureMode" title="Source for channel A">
+            <option value="loopback">loopback (speakers)</option>
+            <option value="input">input (line-in / mic)</option>
+            <option value="off">off (silent)</option>
+          </select>
+          <span class="hint" id="captureHint" title="Loopback captures whatever the OS plays; listen on the same machine causes feedback.">&#9432;</span>
+        </div>
+        <div class="routing-cell">
+          <span class="k">LOCAL&nbsp;MIDI</span>
+          <label class="switch">
+            <input type="checkbox" id="midiLocal" checked>
+            <span class="slider"></span>
+            <span class="switch-label" id="midiLocalLabel">on</span>
+          </label>
+          <span class="hint" title="Sends MIDI to the Microsoft GS Wavetable. Turn off to silence local playback (kills feedback when you're also listening here).">&#9432;</span>
+        </div>
+        <div class="routing-cell">
+          <span class="k">USB&nbsp;MIDI</span>
+          <label class="switch">
+            <input type="checkbox" id="usbMidiEnabled">
+            <span class="slider"></span>
+            <span class="switch-label" id="usbMidiLabel">off</span>
+          </label>
+          <select id="usbMidiPort" title="USB MIDI output port" disabled>
+            <option value="">(no port)</option>
+          </select>
+          <label class="usb-ch" title="MIDI channel (1–16)">
+            <span class="k">CH</span>
+            <select id="usbMidiChannel">
+              <!-- populated by JS so channel 7 is default-selected -->
+            </select>
+          </label>
+          <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface.">&#9432;</span>
+        </div>
+      </div>
     </section>
     <aside id="inspiration">
       <div class="label">inspiration</div>
@@ -47,9 +134,10 @@
       click: select &middot; click again / <kbd>space</kbd>: toggle &middot;
       <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot;
       <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot;
-      <kbd>[</kbd><kbd>]</kbd>: on&#8209;time &middot;
-      <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: microtiming &middot;
-      <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move
+      <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: length &middot;
+      <kbd>ctrl</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: timing &middot;
+      <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move &middot;
+      <kbd>PgUp</kbd><kbd>PgDn</kbd>: octave
     </div>
   </footer>
   <script src="app.js"></script>

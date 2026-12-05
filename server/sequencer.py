@@ -4,50 +4,118 @@ import time
 
 
 def velocity_to_midi(v: int) -> int:
-    """Map UI velocity 1..9 → MIDI velocity 1..127 linearly."""
     v = max(1, min(9, int(v)))
     return int(round(1 + (v - 1) * 126 / 8))
 
 
 class Sequencer:
-    """Event-queue sequencer with one-step look-ahead for microtiming.
+    """Event-queue sequencer with transport (play/pause/stop).
 
-    A single dedicated thread processes a min-heap of (time, fn) events.
-    Each step's UI tick fires on-beat; the note itself fires offset by
-    the step's microtiming (±½ step). Microtiming is frozen at scheduling
-    time (one step ahead); note/velocity/on_time/enabled are read when
-    the note actually fires, so late edits are reflected.
+    Thread lifecycle: start() → shutdown().
+    Transport: play() / pause() / stop() (stop = pause + rewind to step 0).
     """
 
     def __init__(self, song, midi, on_step=None):
         self.song = song
         self.midi = midi
         self.on_step = on_step
-        self._stop = threading.Event()
+        self.on_transport = None
+        self._shutdown_evt = threading.Event()
         self._wake = threading.Event()
         self._thread = None
-        self._events = []  # min-heap of (fire_at, counter, fn)
+        self._events = []           # min-heap of (fire_at, counter, fn)
         self._counter = 0
         self._ev_lock = threading.Lock()
+        self._transport_lock = threading.Lock()
         self._current_step = 0
+        self.is_playing = True
 
     @property
     def current_step(self):
         return self._current_step
 
+    def set_on_transport(self, cb):
+        self.on_transport = cb
+
+    # --- thread lifecycle ---
+
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True, name="smut-seq")
         self._thread.start()
 
-    def stop(self):
-        self._stop.set()
+    def shutdown(self):
+        self._shutdown_evt.set()
         self._wake.set()
         if self._thread:
             self._thread.join(timeout=1.0)
 
+    # --- transport ---
+
+    def play(self):
+        changed = False
+        with self._transport_lock:
+            if not self.is_playing:
+                self.is_playing = True
+                self._clear_events()
+                self._prime_from_current_step()
+                changed = True
+        if changed:
+            self._notify_transport()
+
+    def pause(self):
+        changed = False
+        with self._transport_lock:
+            if self.is_playing:
+                self.is_playing = False
+                self._clear_events()
+                try:
+                    self.midi.all_notes_off()
+                except Exception:
+                    pass
+                changed = True
+        if changed:
+            self._notify_transport()
+
+    def stop(self):
+        """Transport stop: pause + rewind to step 0."""
+        with self._transport_lock:
+            self.is_playing = False
+            self._clear_events()
+            try:
+                self.midi.all_notes_off()
+            except Exception:
+                pass
+            self._current_step = 0
+        self._notify_transport()
+
     def request_program_change(self):
-        """Fire a program change immediately (safe from any thread)."""
         self._enqueue(time.perf_counter(), self._send_program_change)
+
+    # --- internals ---
+
+    def _notify_transport(self):
+        if self.on_transport:
+            try:
+                self.on_transport(self.is_playing, self._current_step)
+            except Exception as e:
+                print("[seq] on_transport err:", e)
+        if self.on_step:
+            try:
+                self.on_step(self._current_step)
+            except Exception as e:
+                print("[seq] on_step err:", e)
+
+    def _clear_events(self):
+        with self._ev_lock:
+            self._events = []
+        self._wake.set()
+
+    def _prime_from_current_step(self):
+        now = time.perf_counter()
+        self._enqueue(now, self._send_program_change)
+        step = self._current_step
+        self._enqueue(now, (lambda i=step, t=now: self._fire_step(i, t)))
+        self._schedule_step_notes(step, now)
 
     def _step_duration(self) -> float:
         with self.song.lock:
@@ -73,20 +141,29 @@ class Sequencer:
     def _run(self):
         now = time.perf_counter()
         step_dur = self._step_duration()
-        # send current program at startup; first step lands 0.5 steps later
         self._enqueue(now, self._send_program_change)
         first_step_time = now + 0.5 * step_dur
         self._enqueue(first_step_time, lambda t=first_step_time: self._fire_step(0, t))
-        # pre-schedule step 0's note (uses step 0's microtiming)
         self._schedule_step_notes(0, first_step_time)
 
-        while not self._stop.is_set():
+        while not self._shutdown_evt.is_set():
+            if not self.is_playing:
+                self._wake.clear()
+                self._wake.wait(timeout=0.2)
+                continue
+
             now = time.perf_counter()
-            for _, _, fn in self._pop_due(now):
+            due = self._pop_due(now)
+            for _, _, fn in due:
+                if not self.is_playing:
+                    break
                 try:
                     fn()
                 except Exception as e:
                     print("[seq] event error:", e)
+
+            if not self.is_playing:
+                continue
 
             nxt = self._peek_time()
             if nxt is None:
@@ -113,9 +190,6 @@ class Sequencer:
             print("[seq] program_change error:", e)
 
     def _schedule_step_notes(self, step_index: int, step_time: float):
-        """Schedule note_on for step at microtiming-offset time.
-        Note/velocity/on_time/enabled are read when note fires,
-        so late edits apply. Microtiming is baked in now."""
         step_dur = self._step_duration()
         with self.song.lock:
             mt = self.song.steps[step_index].microtiming
@@ -152,11 +226,8 @@ class Sequencer:
         next_index = (step_index + 1) % num
         next_step_time = planned_time + step_dur
 
-        # schedule NEXT step's UI tick
         self._enqueue(next_step_time, (lambda i=next_index, t=next_step_time: self._fire_step(i, t)))
-        # schedule NEXT step's note (microtiming frozen now; rest read at fire)
         self._schedule_step_notes(next_index, next_step_time)
-        # schedule PC 0.5 steps before the next step 0
         if next_index == 0:
             pc_time = next_step_time - 0.5 * step_dur
             self._enqueue(pc_time, self._send_program_change)
