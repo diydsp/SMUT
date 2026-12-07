@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SMUT</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261207">
 </head>
 <body>
   <header>
@@ -21,42 +21,74 @@
         <button id="progUp" aria-label="program up">+</button>
       </div>
       <label class="bpm"><span class="k">BPM</span> <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
-      <button id="listenBtn" class="listen-btn" title="Listen to the stream" disabled>&#128264; listen</button>
-      <label class="bitrate" title="Stream bitrate">
-        <span class="k">BR</span>
-        <select id="bitrate" disabled>
-          <option value="64">64</option>
-          <option value="96">96</option>
-          <option value="128" selected>128</option>
-          <option value="160">160</option>
-          <option value="192">192</option>
-          <option value="256">256</option>
-          <option value="320">320</option>
-        </select>
-        <span class="k">kbps</span>
-      </label>
       <span class="conn-wrap">
         <span class="dot" id="dot"></span>
         <span id="conn">connecting&hellip;</span>
       </span>
     </div>
   </header>
+
+  <nav class="tabs" role="tablist" aria-label="panels">
+    <button class="tab-btn active" role="tab" data-tab="song" aria-selected="true">SONG</button>
+    <button class="tab-btn"        role="tab" data-tab="audio" aria-selected="false">AUDIO &amp; ROUTING</button>
+  </nav>
+
   <main>
-    <section class="track-panel" aria-label="sequencer">
-      <div class="transport">
-        <button id="btnPlay" class="transport-btn" title="Play" aria-label="play">&#9654;</button>
-        <button id="btnPause" class="transport-btn" title="Pause" aria-label="pause">&#10073;&#10073;</button>
-        <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
-        <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
-        <span id="transportState" class="transport-state">&mdash;</span>
+    <!-- ============ SONG TAB ============ -->
+    <section class="tab-panel" id="tab-song" role="tabpanel">
+      <div class="song-wrap">
+        <section class="track-panel" aria-label="sequencer">
+          <div class="transport">
+            <button id="btnPlay" class="transport-btn" title="Play" aria-label="play">&#9654;</button>
+            <button id="btnPause" class="transport-btn" title="Pause" aria-label="pause">&#10073;&#10073;</button>
+            <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
+            <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
+            <span id="transportState" class="transport-state">&mdash;</span>
+          </div>
+          <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g id="vizGrid"></g>
+            <rect id="vizCursor" x="0" y="0.5" width="10" height="23" visibility="hidden"></rect>
+            <g id="vizNotes"></g>
+            <line id="vizPlayhead" x1="0" y1="0" x2="0" y2="24"></line>
+          </svg>
+          <div id="track"></div>
+        </section>
+        <aside id="inspiration">
+          <div class="label">inspiration</div>
+          <img id="inspImg" alt="random image for musical inspiration">
+        </aside>
       </div>
-      <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <g id="vizGrid"></g>
-        <rect id="vizCursor" x="0" y="0.5" width="10" height="23" visibility="hidden"></rect>
-        <g id="vizNotes"></g>
-        <line id="vizPlayhead" x1="0" y1="0" x2="0" y2="24"></line>
-      </svg>
-      <div id="track"></div>
+      <div id="selInfo" class="sel-info">&nbsp;</div>
+      <div class="hint song-hint">
+        click: select &middot; click again / <kbd>space</kbd>: toggle &middot;
+        <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot;
+        <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot;
+        <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: length &middot;
+        <kbd>ctrl</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: timing &middot;
+        <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move &middot;
+        <kbd>PgUp</kbd><kbd>PgDn</kbd>: octave
+      </div>
+    </section>
+
+    <!-- ============ AUDIO & ROUTING TAB ============ -->
+    <section class="tab-panel hidden" id="tab-audio" role="tabpanel">
+      <div class="audio-header">
+        <button id="listenBtn" class="listen-btn" title="Listen to the stream" disabled>&#128264; listen</button>
+        <label class="bitrate" title="Stream bitrate">
+          <span class="k">BR</span>
+          <select id="bitrate" disabled>
+            <option value="64">64</option>
+            <option value="96">96</option>
+            <option value="128" selected>128</option>
+            <option value="160">160</option>
+            <option value="192">192</option>
+            <option value="256">256</option>
+            <option value="320">320</option>
+          </select>
+          <span class="k">kbps</span>
+        </label>
+      </div>
+
       <div id="mixer" class="mixer" aria-label="mini-mixer">
         <div class="mixer-title">MIXER</div>
         <div class="chan" data-channel="capture">
@@ -85,6 +117,7 @@
           </div>
         </div>
       </div>
+
       <div class="routing" aria-label="signal routing">
         <div class="routing-cell">
           <span class="k">CAPTURE&nbsp;SRC</span>
@@ -114,33 +147,72 @@
           <select id="usbMidiPort" title="USB MIDI output port" disabled>
             <option value="">(no port)</option>
           </select>
-          <label class="usb-ch" title="MIDI channel (1–16)">
+          <label class="usb-ch" title="MIDI channel (1&ndash;16)">
             <span class="k">CH</span>
             <select id="usbMidiChannel">
-              <!-- populated by JS so channel 7 is default-selected -->
+              <!-- populated by JS -->
             </select>
           </label>
           <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface.">&#9432;</span>
         </div>
       </div>
+
+      <div class="latency" aria-label="stream latency controls">
+        <div class="latency-title">STREAM TUNING</div>
+        <div class="latency-row">
+          <label class="lat-cell" title="Audio block size. Smaller blocks = lower latency and more CPU.">
+            <span class="k">BLOCK</span>
+            <select id="blockSize">
+              <option value="128">128</option>
+              <option value="256">256</option>
+              <option value="512">512</option>
+              <option value="1024" selected>1024</option>
+              <option value="2048">2048</option>
+            </select>
+            <span class="k">frames</span>
+            <span class="hint">&#9432;</span>
+          </label>
+          <label class="lat-cell" title="MP3 encoder effort. 0 = slow/best, 9 = fast/lightest. Higher values trade quality for lower CPU.">
+            <span class="k">ENC&nbsp;Q</span>
+            <select id="encQuality">
+              <option value="0">0 (slow/best)</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="5" selected>5 (default)</option>
+              <option value="7">7</option>
+              <option value="9">9 (fast)</option>
+            </select>
+            <span class="hint">&#9432;</span>
+          </label>
+          <label class="lat-cell disabled" title="Codec is MP3 (via lameenc) for now. Opus with FEC/DTX is a next step — keeps this row's shape ready.">
+            <span class="k">CODEC</span>
+            <select id="codec" disabled>
+              <option value="mp3" selected>MP3</option>
+              <option value="opus" disabled>Opus (not yet)</option>
+            </select>
+            <span class="hint">&#9432;</span>
+          </label>
+          <label class="lat-cell disabled" title="Opus Forward Error Correction — hides single-packet losses by burying a lower-quality copy in the next packet. Needs Opus encoder; wired for when we flip codecs.">
+            <span class="k">FEC</span>
+            <label class="switch mini">
+              <input type="checkbox" id="opusFec" disabled>
+              <span class="slider"></span>
+              <span class="switch-label">off</span>
+            </label>
+          </label>
+          <label class="lat-cell disabled" title="Opus Discontinuous Transmission — stops sending packets during silence and resumes seamlessly. Needs Opus encoder.">
+            <span class="k">DTX</span>
+            <label class="switch mini">
+              <input type="checkbox" id="opusDtx" disabled>
+              <span class="slider"></span>
+              <span class="switch-label">off</span>
+            </label>
+          </label>
+        </div>
+      </div>
     </section>
-    <aside id="inspiration">
-      <div class="label">inspiration</div>
-      <img id="inspImg" alt="random image for musical inspiration">
-    </aside>
   </main>
-  <div id="selInfo" class="sel-info">&nbsp;</div>
-  <footer>
-    <div class="hint">
-      click: select &middot; click again / <kbd>space</kbd>: toggle &middot;
-      <kbd>&uarr;</kbd><kbd>&darr;</kbd>: pitch &middot;
-      <kbd>shift</kbd>+<kbd>&uarr;</kbd><kbd>&darr;</kbd>: velocity &middot;
-      <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: length &middot;
-      <kbd>ctrl</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: timing &middot;
-      <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move &middot;
-      <kbd>PgUp</kbd><kbd>PgDn</kbd>: octave
-    </div>
-  </footer>
-  <script src="app.js"></script>
+
+  <script src="app.js?v=20261207"></script>
 </body>
 </html>

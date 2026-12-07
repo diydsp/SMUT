@@ -135,6 +135,8 @@ def _collect_state() -> dict:
         "audio": {
             "bitrate_kbps": a.get("bitrate_kbps"),
             "capture_mode": a.get("capture_mode"),
+            "block_size": a.get("block_size"),
+            "enc_quality": a.get("enc_quality"),
             "channels": {
                 "capture": {"gain": cap.get("gain"), "mute": cap.get("mute")},
                 "synth":   {"gain": syn.get("gain"), "mute": syn.get("mute")},
@@ -160,6 +162,10 @@ def _apply_audio_settings(a: dict):
             audio_streamer.bitrate_kbps = a["bitrate_kbps"]  # pre-start: no encoder yet
         if isinstance(a.get("capture_mode"), str):
             audio_streamer.capture_mode = a["capture_mode"]
+        if isinstance(a.get("block_size"), int):
+            audio_streamer.block_size = a["block_size"]
+        if isinstance(a.get("enc_quality"), int):
+            audio_streamer.enc_quality = a["enc_quality"]
         chans = a.get("channels") or {}
         for name in ("capture", "synth"):
             c = chans.get(name) or {}
@@ -368,6 +374,20 @@ def _handle_edit(msg: dict) -> bool:
             audio_streamer.set_bitrate(int(msg["kbps"]))
         except Exception as e:
             print(f"[smut] bitrate err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
+    elif t == "block_size":
+        try:
+            audio_streamer.set_block_size(int(msg["frames"]))
+        except Exception as e:
+            print(f"[smut] block_size err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
+    elif t == "enc_quality":
+        try:
+            audio_streamer.set_enc_quality(int(msg["q"]))
+        except Exception as e:
+            print(f"[smut] enc_quality err: {e}")
         broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
         return False
     elif t == "capture":
