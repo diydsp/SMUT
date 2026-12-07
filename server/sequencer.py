@@ -52,15 +52,22 @@ class Sequencer:
     # --- transport ---
 
     def play(self):
-        changed = False
+        """Resume playback.
+
+        Idempotent: if already playing we still (re-)prime when the event
+        queue is empty. That's the recovery path for any stray state the
+        thread may have gotten into — a stuck "is_playing=True with no
+        pending events" is otherwise a dead end until the server restarts.
+        """
         with self._transport_lock:
-            if not self.is_playing:
-                self.is_playing = True
+            was_playing = self.is_playing
+            self.is_playing = True
+            # Always re-prime if we have nothing scheduled, even when we
+            # thought we were playing already (the bug the user hit).
+            if not was_playing or self._peek_time() is None:
                 self._clear_events()
                 self._prime_from_current_step()
-                changed = True
-        if changed:
-            self._notify_transport()
+        self._notify_transport()
 
     def pause(self):
         changed = False
@@ -68,25 +75,36 @@ class Sequencer:
             if self.is_playing:
                 self.is_playing = False
                 self._clear_events()
-                try:
-                    self.midi.all_notes_off()
-                except Exception:
-                    pass
+                self._silence_everything()
                 changed = True
         if changed:
             self._notify_transport()
 
     def stop(self):
-        """Transport stop: pause + rewind to step 0."""
+        """Transport stop: pause + rewind + panic (clears every held note)."""
         with self._transport_lock:
             self.is_playing = False
             self._clear_events()
-            try:
-                self.midi.all_notes_off()
-            except Exception:
-                pass
+            self._silence_everything(panic=True)
             self._current_step = 0
         self._notify_transport()
+
+    def panic(self):
+        """MIDI panic: all notes/sound off on every channel. No transport change."""
+        try:
+            self.midi.panic()
+        except Exception as e:
+            print("[seq] panic err:", e)
+
+    def _silence_everything(self, panic: bool = False):
+        """Belt-and-braces: panic() covers every channel and tracked note."""
+        try:
+            if panic and hasattr(self.midi, "panic"):
+                self.midi.panic()
+            else:
+                self.midi.all_notes_off()
+        except Exception as e:
+            print("[seq] silence err:", e)
 
     def request_program_change(self):
         self._enqueue(time.perf_counter(), self._send_program_change)
@@ -147,37 +165,44 @@ class Sequencer:
         self._schedule_step_notes(0, first_step_time)
 
         while not self._shutdown_evt.is_set():
-            if not self.is_playing:
-                self._wake.clear()
-                self._wake.wait(timeout=0.2)
-                continue
-
-            now = time.perf_counter()
-            due = self._pop_due(now)
-            for _, _, fn in due:
+            # Outer try/except so a bug anywhere in the loop body can't kill
+            # the thread and leave transport buttons silently non-functional.
+            try:
                 if not self.is_playing:
-                    break
-                try:
-                    fn()
-                except Exception as e:
-                    print("[seq] event error:", e)
+                    self._wake.clear()
+                    self._wake.wait(timeout=0.2)
+                    continue
 
-            if not self.is_playing:
-                continue
+                now = time.perf_counter()
+                due = self._pop_due(now)
+                for _, _, fn in due:
+                    if not self.is_playing:
+                        break
+                    try:
+                        fn()
+                    except Exception as e:
+                        print("[seq] event error:", e)
 
-            nxt = self._peek_time()
-            if nxt is None:
-                self._wake.clear()
-                self._wake.wait(timeout=0.1)
-                continue
-            now = time.perf_counter()
-            sleep = nxt - now
-            if sleep > 0:
-                self._wake.clear()
-                self._wake.wait(timeout=sleep)
+                if not self.is_playing:
+                    continue
+
+                nxt = self._peek_time()
+                if nxt is None:
+                    self._wake.clear()
+                    self._wake.wait(timeout=0.1)
+                    continue
+                now = time.perf_counter()
+                sleep = nxt - now
+                if sleep > 0:
+                    self._wake.clear()
+                    self._wake.wait(timeout=sleep)
+            except Exception as e:
+                print(f"[seq] loop error (continuing): {e}")
+                # Avoid tight spin if something keeps raising.
+                self._shutdown_evt.wait(timeout=0.1)
 
         try:
-            self.midi.all_notes_off()
+            self.midi.panic()
         except Exception:
             pass
 

@@ -66,6 +66,19 @@ class MidiOut:
         for note in list(self.active_notes):
             self.note_off(note, channel)
 
+    def panic(self):
+        """Hard silence: note-off every tracked note, then CC 123 + CC 120 on
+        every channel. For a MIDI panic button or recovery from stuck state.
+        """
+        for note in list(self.active_notes):
+            self.note_off(note, 0)
+        self.active_notes.clear()
+        for ch in range(16):
+            # CC 123 = All Notes Off, CC 120 = All Sound Off (harsher; cuts
+            # release tails too, which matters for a real stuck-note panic).
+            self._send([0xB0 | ch, 123, 0])
+            self._send([0xB0 | ch, 120, 0])
+
     def close(self):
         self.all_notes_off()
         if self.midi is not None and self.enabled:

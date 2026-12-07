@@ -306,6 +306,9 @@ progDownBtn.addEventListener('click', () => send({ type: 'nudge_program', delta:
 btnPlay.addEventListener('click',  () => send({ type: 'transport', action: 'play'  }));
 btnPause.addEventListener('click', () => send({ type: 'transport', action: 'pause' }));
 btnStop.addEventListener('click',  () => send({ type: 'transport', action: 'stop'  }));
+document.getElementById('btnPanic').addEventListener('click', () => {
+  send({ type: 'transport', action: 'panic' });
+});
 
 // --- audio stream (listen button) ---
 const audioEl = new Audio();
@@ -556,12 +559,47 @@ bitrateEl.addEventListener('change', () => {
   if (!isNaN(kbps)) send({ type: 'bitrate', kbps });
 });
 
-// Inspiration image: refreshed once per minute from picsum.photos
+// Inspiration image: refreshed once per minute from picsum.photos.
+// Old Firefox (Ubuntu 16-era) throws unhandled errors when it tries to
+// generate moz-page-thumb for cross-origin images, which can bubble up as
+// console noise and in extreme cases interferes with other scripts. We
+// bind onerror so the thumbnail failure is contained to this element.
 const inspImg = document.getElementById('inspImg');
+let inspFailCount = 0;
+inspImg.addEventListener('error', (e) => {
+  // Don't let the browser propagate its thumbnail failure to global handlers.
+  if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  inspFailCount += 1;
+  if (inspFailCount >= 3) {
+    // picsum keeps failing — hide the panel rather than retry forever.
+    const panel = document.getElementById('inspiration');
+    if (panel) panel.style.display = 'none';
+  }
+});
 function refreshInspiration() {
-  const seed = Math.floor(Math.random() * 1_000_000);
-  inspImg.src = `https://picsum.photos/seed/${seed}/400/400`;
+  try {
+    const seed = Math.floor(Math.random() * 1_000_000);
+    const img = new Image();
+    img.onload = () => { inspImg.src = img.src; inspFailCount = 0; };
+    img.onerror = () => {
+      // Swallow — the <img>'s own onerror above tracks for the hide decision.
+      inspFailCount += 1;
+    };
+    img.src = `https://picsum.photos/seed/${seed}/400/400`;
+  } catch (e) {
+    console.warn('[inspiration] load failed:', e);
+  }
 }
+// Global safety net: if the browser raises any unhandled error that
+// originates from an <img> (moz-page-thumb, cross-origin, …), eat it so
+// the rest of the page keeps running.
+window.addEventListener('error', (e) => {
+  if (e && e.target && e.target.tagName === 'IMG') {
+    e.preventDefault();
+    e.stopImmediatePropagation && e.stopImmediatePropagation();
+    return false;
+  }
+}, true);
 refreshInspiration();
 setInterval(refreshInspiration, 60_000);
 

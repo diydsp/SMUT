@@ -221,6 +221,22 @@ main {
   color: var(--accent);
   border-color: var(--accent);
 }
+.panic-btn {
+  font-size: 10px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  padding: 4px 10px;
+  margin-left: 12px;
+  color: #ffb3b4;
+  border-color: #6b2426;
+  background: #2a1517;
+}
+.panic-btn:hover {
+  background: #4d1f21;
+  color: #fff;
+  border-color: var(--bad);
+}
+.panic-btn:active { background: var(--bad); color: #000; }
 .transport-state {
   margin-left: 8px;
   font-size: 11px;

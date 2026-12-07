@@ -42,3 +42,15 @@ class MidiFanout:
 
     def all_notes_off(self, channel=0):
         self._call("all_notes_off", channel)
+
+    def panic(self):
+        """Broad all-notes/sound-off across every channel on every sink.
+        Sinks that don't implement panic fall back to all_notes_off."""
+        for s in self.sinks:
+            try:
+                if hasattr(s, "panic"):
+                    s.panic()
+                elif hasattr(s, "all_notes_off"):
+                    s.all_notes_off(0)
+            except Exception as e:
+                print(f"[midi-fanout] {s.__class__.__name__}.panic: {e}")

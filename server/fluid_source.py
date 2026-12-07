@@ -216,6 +216,19 @@ class FluidSource:
             except Exception as e:
                 print(f"[fluid] all_notes_off err: {e}")
 
+    def panic(self):
+        """Cut every note on every channel. Harder than all_notes_off."""
+        if not self.enabled:
+            return
+        with self._lock:
+            for ch in range(16):
+                try:
+                    self._synth.cc(ch, 123, 0)  # All Notes Off
+                    self._synth.cc(ch, 120, 0)  # All Sound Off
+                except Exception as e:
+                    print(f"[fluid] panic ch{ch} err: {e}")
+                    break
+
     # ---- audio source interface ----
 
     def read(self, frames: int) -> np.ndarray:

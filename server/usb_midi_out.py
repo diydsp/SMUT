@@ -107,7 +107,10 @@ class UsbMidiOut:
         self._handle = None   # wt.HANDLE() when open, else None
         self._device_index: Optional[int] = None
         self._device_name: Optional[str] = None
-        self._lock = threading.Lock()
+        # RLock because panic() / _silence_all() hold the lock while calling
+        # _shortmsg + _send_cc, which also try to acquire it. With a plain
+        # Lock that deadlocks the sequencer thread mid-stop.
+        self._lock = threading.RLock()
         self._active_notes: set[tuple[int, int]] = set()  # (channel, note)
         self.last_error: Optional[str] = None
 
@@ -290,6 +293,18 @@ class UsbMidiOut:
         if not self.enabled:
             return
         self._silence_all()
+
+    def panic(self):
+        """Every channel: note-offs for tracked notes, then CC 123 + CC 120."""
+        if not self.enabled:
+            return
+        with self._lock:
+            for ch, note in list(self._active_notes):
+                self._shortmsg(0x80 | ch | (note << 8))
+            self._active_notes.clear()
+        for ch in range(16):
+            self._send_cc(ch, 123, 0)  # All Notes Off
+            self._send_cc(ch, 120, 0)  # All Sound Off
 
     # ---- primitives ----
 

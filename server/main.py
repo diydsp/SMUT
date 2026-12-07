@@ -349,6 +349,8 @@ def _handle_edit(msg: dict) -> bool:
             sequencer.pause()
         elif action == "stop":
             sequencer.stop()
+        elif action == "panic":
+            sequencer.panic()
         return False
     elif t == "mixer":
         try:
