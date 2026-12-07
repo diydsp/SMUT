@@ -68,11 +68,21 @@ Even without working audio output, fluidsynth will still render — you can
 capture it to a WAV without a soundcard:
 
 ```bash
-fluidsynth -a file -F out.wav -m alsa_seq /usr/share/sounds/sf2/TimGM6mb.sf2
+fluidsynth -s -i -a file -m alsa_seq \
+  -o audio.file.name=out.wav -o audio.file.type=wav \
+  /usr/share/sounds/sf2/default-GM.sf2
+# in another terminal, after start-linux.sh is running
 aconnect 'SMUT' 'FLUID Synth'
 # ... play ...
-# Ctrl-C fluidsynth, out.wav contains the mix.
+# Ctrl-C fluidsynth; out.wav contains the mix.
+# Note: killing fluidsynth hard leaves the RIFF size field at 0; players
+# that rely on that header (like Python's wave module) may complain.
+# ffmpeg and audacity read it fine.
 ```
+
+Verified end-to-end on this box: with steps 0/4/8/12 enabled at 120 BPM
+and program 0 (Acoustic Grand Piano), the resulting WAV has clean note
+onsets every 500ms exactly as expected.
 
 This is also the shape of the eventual WebRTC path: the synth renders samples,
 something else encodes and ships them.

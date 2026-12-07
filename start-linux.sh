@@ -24,7 +24,8 @@ if command -v fluidsynth >/dev/null 2>&1; then
     done
     if [ -n "$SF" ]; then
       echo "[smut] starting fluidsynth with $SF"
-      fluidsynth -is -a pulseaudio -m alsa_seq "$SF" >/dev/null 2>&1 &
+      # -g 2.0 bumps the master gain; default 0.2 is quite quiet.
+      fluidsynth -is -a pulseaudio -m alsa_seq -g 2.0 "$SF" >/dev/null 2>&1 &
       FLUID_PID=$!
       trap 'kill $FLUID_PID 2>/dev/null || true' EXIT
       # give it a moment to register its ALSA client, then wire SMUT -> FLUID Synth
