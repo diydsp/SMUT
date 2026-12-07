@@ -22,26 +22,42 @@ class MidiOut:
             return
         self.midi = rtmidi.MidiOut()
         ports = self.midi.get_ports()
-        if not ports:
-            if platform.system() == "Windows":
-                print("[midi] No MIDI ports found. SMUT will run silently.")
+        system = platform.system()
+
+        # Explicit port index wins on any OS.
+        if self.port_index is not None:
+            if not ports:
+                print(f"[midi] port_index={self.port_index} requested but no MIDI ports present.")
                 return
-            self.midi.open_virtual_port("SMUT")
+            idx = self.port_index
+            self.midi.open_port(idx)
             self.enabled = True
-            print("[midi] Opened virtual port 'SMUT'.")
+            print(f"[midi] Opened MIDI port {idx}: {ports[idx]}")
             return
 
-        idx = 0
-        if self.port_index is not None:
-            idx = self.port_index
-        else:
+        if system == "Windows":
+            # Windows: no virtual-port support in rtmidi. Try GS Wavetable, else first port.
+            if not ports:
+                print("[midi] No MIDI ports found. SMUT will run silently.")
+                return
+            idx = 0
             for i, name in enumerate(ports):
                 if "Microsoft GS" in name or "wavetable" in name.lower():
                     idx = i
                     break
-        self.midi.open_port(idx)
+            self.midi.open_port(idx)
+            self.enabled = True
+            print(f"[midi] Opened MIDI port {idx}: {ports[idx]}")
+            return
+
+        # Linux / macOS: open a virtual port by default so the user can route it
+        # to any synth (fluidsynth, qsynth, DAW, etc.). Opening an existing port
+        # like ALSA "Midi Through" would be silent on most setups.
+        self.midi.open_virtual_port("SMUT")
         self.enabled = True
-        print(f"[midi] Opened MIDI port {idx}: {ports[idx]}")
+        print("[midi] Opened virtual port 'SMUT'. Connect a synth to it, e.g.:")
+        print("[midi]   fluidsynth -a pulseaudio -m alsa_seq /usr/share/sounds/sf2/default-GM.sf2")
+        print("[midi]   aconnect 'SMUT' 'FLUID Synth'")
 
     def _send(self, msg):
         if not self.enabled:

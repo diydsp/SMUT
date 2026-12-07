@@ -1,0 +1,8 @@
+# Linux-side local dependencies (installed via `pip3 install --target=.venv_linux_pkgs ...`).
+# The project's main .venv/ is a Windows venv and is already tracked;
+# this entry only keeps the Linux local-packages dir out of future commits.
+.venv_linux_pkgs/
+
+# Linux cpython bytecode (cpython-310 here, cpython-311 in the Windows tree).
+__pycache__/
+*.pyc
