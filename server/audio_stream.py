@@ -60,6 +60,13 @@ from server.fluid_source import FluidSource
 
 ALLOWED_BITRATES = (64, 96, 128, 160, 192, 256, 320)
 CAPTURE_MODES = ("off", "loopback", "input")
+# Audio block size in frames — the mixer processes this many at a time.
+# Smaller = lower latency but more encoder/callback overhead. Must be a
+# power of two in practice because WASAPI/sounddevice prefer them.
+ALLOWED_BLOCK_SIZES = (128, 256, 512, 1024, 2048)
+# lameenc quality: 0 = slow/best, 9 = fast/worst. 5 is lameenc's default.
+MIN_ENC_QUALITY = 0
+MAX_ENC_QUALITY = 9
 
 
 class ChannelCfg:
@@ -79,12 +86,15 @@ class ChannelCfg:
 class AudioStreamer:
     DEFAULT_SR = 44100
     CHANNELS = 2
-    BLOCKSIZE = 1024
+    DEFAULT_BLOCK_SIZE = 1024
+    DEFAULT_ENC_QUALITY = 5
 
     def __init__(self):
         self.enabled: bool = False
         self.error: Optional[str] = None
         self.bitrate_kbps: int = 128
+        self.enc_quality: int = self.DEFAULT_ENC_QUALITY
+        self.block_size: int = self.DEFAULT_BLOCK_SIZE
         self.source_desc: str = ""
         self.sample_rate: int = self.DEFAULT_SR
 
@@ -185,8 +195,46 @@ class AudioStreamer:
         enc.set_bit_rate(self.bitrate_kbps)
         enc.set_in_sample_rate(sample_rate)
         enc.set_channels(self.CHANNELS)
-        enc.set_quality(5)
+        enc.set_quality(self.enc_quality)
         return enc
+
+    def set_enc_quality(self, q: int) -> int:
+        q = max(MIN_ENC_QUALITY, min(MAX_ENC_QUALITY, int(q)))
+        if q == self.enc_quality:
+            return q
+        self.enc_quality = q
+        if not HAVE_LAME:
+            return q
+        with self._enc_lock:
+            old = self._encoder
+            if old is not None:
+                try:
+                    tail = old.flush()
+                    if tail:
+                        self._broadcast(bytes(tail))
+                except Exception:
+                    pass
+            self._encoder = self._make_encoder(self.sample_rate)
+        print(f"[stream] enc_quality -> {q}")
+        return q
+
+    def set_block_size(self, frames: int) -> int:
+        """Change the audio block size. Swap requires re-opening the capture
+        backend so the WASAPI/sounddevice callbacks come in at the new size."""
+        frames = int(frames)
+        if frames not in ALLOWED_BLOCK_SIZES:
+            frames = min(ALLOWED_BLOCK_SIZES, key=lambda b: abs(b - frames))
+        if frames == self.block_size:
+            return frames
+        self.block_size = frames
+        print(f"[stream] block_size -> {frames}")
+        # Re-open the current capture mode with the new blocksize.
+        if self.enabled:
+            # set_capture_mode(same mode) forces a re-open on the new blocksize.
+            with self._capture_lock:
+                cur = self.capture_mode
+            self.set_capture_mode(cur)
+        return frames
 
     def set_bitrate(self, kbps: int) -> int:
         kbps = int(kbps)
@@ -333,7 +381,7 @@ class AudioStreamer:
             format=pyaudio.paFloat32,
             channels=ch,
             rate=sr,
-            frames_per_buffer=self.BLOCKSIZE,
+            frames_per_buffer=self.block_size,
             input=True,
             input_device_index=loopback["index"],
             stream_callback=paw_callback,
@@ -351,7 +399,7 @@ class AudioStreamer:
             samplerate=self.DEFAULT_SR,
             channels=self.CHANNELS,
             dtype="float32",
-            blocksize=self.BLOCKSIZE,
+            blocksize=self.block_size,
             callback=sd_callback,
         )
         self._sd_stream.start()
@@ -371,9 +419,9 @@ class AudioStreamer:
         self._wallclock_thread = t
 
     def _wallclock_run(self):
-        block_period = self.BLOCKSIZE / float(self.sample_rate)
+        block_period = self.block_size / float(self.sample_rate)
         next_time = time.perf_counter()
-        silence = np.zeros((self.BLOCKSIZE, self.CHANNELS), dtype=np.float32)
+        silence = np.zeros((self.block_size, self.CHANNELS), dtype=np.float32)
         while not self._wallclock_stop.is_set():
             self._on_capture_block(silence)
             next_time += block_period
@@ -461,6 +509,10 @@ class AudioStreamer:
             "available": self.enabled,
             "bitrate_kbps": self.bitrate_kbps,
             "allowed_bitrates": list(ALLOWED_BITRATES),
+            "block_size": self.block_size,
+            "allowed_block_sizes": list(ALLOWED_BLOCK_SIZES),
+            "enc_quality": self.enc_quality,
+            "codec": "mp3",
             "sample_rate": self.sample_rate,
             "source": self.source_desc,
             "error": self.error,

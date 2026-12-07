@@ -67,6 +67,34 @@ const usbMidiLabelEl   = document.getElementById('usbMidiLabel');
 const usbMidiPortEl    = document.getElementById('usbMidiPort');
 const usbMidiChannelEl = document.getElementById('usbMidiChannel');
 const usbMidiHintEl    = document.getElementById('usbMidiHint');
+const blockSizeEl      = document.getElementById('blockSize');
+const encQualityEl     = document.getElementById('encQuality');
+
+// --- tabs (song / audio) ---
+const tabButtons = document.querySelectorAll('.tab-btn');
+const tabPanels = {
+  song:  document.getElementById('tab-song'),
+  audio: document.getElementById('tab-audio'),
+};
+function selectTab(name) {
+  for (const btn of tabButtons) {
+    const on = btn.dataset.tab === name;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  for (const [key, panel] of Object.entries(tabPanels)) {
+    panel.classList.toggle('hidden', key !== name);
+  }
+  // Remember across reloads but NOT across new browsers.
+  try { localStorage.setItem('smut.tab', name); } catch {}
+}
+for (const btn of tabButtons) {
+  btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+}
+try {
+  const saved = localStorage.getItem('smut.tab');
+  if (saved && tabPanels[saved]) selectTab(saved);
+} catch {}
 
 let ws = null;
 let state = null;
@@ -377,6 +405,12 @@ function applyAudio(a) {
   if (a.capture_mode && !captureModeEl.matches(':focus')) {
     captureModeEl.value = a.capture_mode;
   }
+  if (a.block_size && !blockSizeEl.matches(':focus')) {
+    blockSizeEl.value = String(a.block_size);
+  }
+  if (a.enc_quality != null && !encQualityEl.matches(':focus')) {
+    encQualityEl.value = String(a.enc_quality);
+  }
 }
 
 function applyRouting(r) {
@@ -557,6 +591,14 @@ muteSynthEl.addEventListener('click', () => {
 bitrateEl.addEventListener('change', () => {
   const kbps = parseInt(bitrateEl.value, 10);
   if (!isNaN(kbps)) send({ type: 'bitrate', kbps });
+});
+blockSizeEl.addEventListener('change', () => {
+  const n = parseInt(blockSizeEl.value, 10);
+  if (!isNaN(n)) send({ type: 'block_size', frames: n });
+});
+encQualityEl.addEventListener('change', () => {
+  const q = parseInt(encQualityEl.value, 10);
+  if (!isNaN(q)) send({ type: 'enc_quality', q });
 });
 
 // Inspiration image: refreshed once per minute from picsum.photos.
