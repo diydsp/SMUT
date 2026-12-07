@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtualenv (Windows)
+.venv/
+venv/
+
+# Linux-side local dependencies (installed via `pip3 install --target=.venv_linux_pkgs ...`).
+.venv_linux_pkgs/
+
+# Downloaded native libs (fluidsynth DLLs, sndfile, SDL). Grab them per
+# the instructions in server/fluid_source.py.
+libs/
+
+# SoundFonts are bulky and licensed per-font — users drop their own into
+# this folder (GeneralUser-GS and VintageDreamsWaves are what we tested with).
+soundfonts/*.sf2
+
+# Per-user runtime state: tracker contents, mixer defaults, UI state.
+# Server creates/updates on every run.
+state.json
+
+# Editor / OS cruft
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

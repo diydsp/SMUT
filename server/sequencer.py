@@ -1,0 +1,258 @@
+import heapq
+import threading
+import time
+
+
+def velocity_to_midi(v: int) -> int:
+    v = max(1, min(9, int(v)))
+    return int(round(1 + (v - 1) * 126 / 8))
+
+
+class Sequencer:
+    """Event-queue sequencer with transport (play/pause/stop).
+
+    Thread lifecycle: start() → shutdown().
+    Transport: play() / pause() / stop() (stop = pause + rewind to step 0).
+    """
+
+    def __init__(self, song, midi, on_step=None):
+        self.song = song
+        self.midi = midi
+        self.on_step = on_step
+        self.on_transport = None
+        self._shutdown_evt = threading.Event()
+        self._wake = threading.Event()
+        self._thread = None
+        self._events = []           # min-heap of (fire_at, counter, fn)
+        self._counter = 0
+        self._ev_lock = threading.Lock()
+        self._transport_lock = threading.Lock()
+        self._current_step = 0
+        self.is_playing = True
+
+    @property
+    def current_step(self):
+        return self._current_step
+
+    def set_on_transport(self, cb):
+        self.on_transport = cb
+
+    # --- thread lifecycle ---
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, daemon=True, name="smut-seq")
+        self._thread.start()
+
+    def shutdown(self):
+        self._shutdown_evt.set()
+        self._wake.set()
+        if self._thread:
+            self._thread.join(timeout=1.0)
+
+    # --- transport ---
+
+    def play(self):
+        """Resume playback.
+
+        Idempotent: if already playing we still (re-)prime when the event
+        queue is empty. That's the recovery path for any stray state the
+        thread may have gotten into — a stuck "is_playing=True with no
+        pending events" is otherwise a dead end until the server restarts.
+        """
+        with self._transport_lock:
+            was_playing = self.is_playing
+            self.is_playing = True
+            # Always re-prime if we have nothing scheduled, even when we
+            # thought we were playing already (the bug the user hit).
+            if not was_playing or self._peek_time() is None:
+                self._clear_events()
+                self._prime_from_current_step()
+        self._notify_transport()
+
+    def pause(self):
+        changed = False
+        with self._transport_lock:
+            if self.is_playing:
+                self.is_playing = False
+                self._clear_events()
+                self._silence_everything()
+                changed = True
+        if changed:
+            self._notify_transport()
+
+    def stop(self):
+        """Transport stop: pause + rewind + panic (clears every held note)."""
+        with self._transport_lock:
+            self.is_playing = False
+            self._clear_events()
+            self._silence_everything(panic=True)
+            self._current_step = 0
+        self._notify_transport()
+
+    def panic(self):
+        """MIDI panic: all notes/sound off on every channel. No transport change."""
+        try:
+            self.midi.panic()
+        except Exception as e:
+            print("[seq] panic err:", e)
+
+    def _silence_everything(self, panic: bool = False):
+        """Belt-and-braces: panic() covers every channel and tracked note."""
+        try:
+            if panic and hasattr(self.midi, "panic"):
+                self.midi.panic()
+            else:
+                self.midi.all_notes_off()
+        except Exception as e:
+            print("[seq] silence err:", e)
+
+    def request_program_change(self):
+        self._enqueue(time.perf_counter(), self._send_program_change)
+
+    # --- internals ---
+
+    def _notify_transport(self):
+        if self.on_transport:
+            try:
+                self.on_transport(self.is_playing, self._current_step)
+            except Exception as e:
+                print("[seq] on_transport err:", e)
+        if self.on_step:
+            try:
+                self.on_step(self._current_step)
+            except Exception as e:
+                print("[seq] on_step err:", e)
+
+    def _clear_events(self):
+        with self._ev_lock:
+            self._events = []
+        self._wake.set()
+
+    def _prime_from_current_step(self):
+        now = time.perf_counter()
+        self._enqueue(now, self._send_program_change)
+        step = self._current_step
+        self._enqueue(now, (lambda i=step, t=now: self._fire_step(i, t)))
+        self._schedule_step_notes(step, now)
+
+    def _step_duration(self) -> float:
+        with self.song.lock:
+            return 60.0 / self.song.bpm / 4.0
+
+    def _enqueue(self, t, fn):
+        with self._ev_lock:
+            self._counter += 1
+            heapq.heappush(self._events, (t, self._counter, fn))
+        self._wake.set()
+
+    def _peek_time(self):
+        with self._ev_lock:
+            return self._events[0][0] if self._events else None
+
+    def _pop_due(self, now):
+        due = []
+        with self._ev_lock:
+            while self._events and self._events[0][0] <= now:
+                due.append(heapq.heappop(self._events))
+        return due
+
+    def _run(self):
+        now = time.perf_counter()
+        step_dur = self._step_duration()
+        self._enqueue(now, self._send_program_change)
+        first_step_time = now + 0.5 * step_dur
+        self._enqueue(first_step_time, lambda t=first_step_time: self._fire_step(0, t))
+        self._schedule_step_notes(0, first_step_time)
+
+        while not self._shutdown_evt.is_set():
+            # Outer try/except so a bug anywhere in the loop body can't kill
+            # the thread and leave transport buttons silently non-functional.
+            try:
+                if not self.is_playing:
+                    self._wake.clear()
+                    self._wake.wait(timeout=0.2)
+                    continue
+
+                now = time.perf_counter()
+                due = self._pop_due(now)
+                for _, _, fn in due:
+                    if not self.is_playing:
+                        break
+                    try:
+                        fn()
+                    except Exception as e:
+                        print("[seq] event error:", e)
+
+                if not self.is_playing:
+                    continue
+
+                nxt = self._peek_time()
+                if nxt is None:
+                    self._wake.clear()
+                    self._wake.wait(timeout=0.1)
+                    continue
+                now = time.perf_counter()
+                sleep = nxt - now
+                if sleep > 0:
+                    self._wake.clear()
+                    self._wake.wait(timeout=sleep)
+            except Exception as e:
+                print(f"[seq] loop error (continuing): {e}")
+                # Avoid tight spin if something keeps raising.
+                self._shutdown_evt.wait(timeout=0.1)
+
+        try:
+            self.midi.panic()
+        except Exception:
+            pass
+
+    def _send_program_change(self):
+        with self.song.lock:
+            prog = self.song.program
+        try:
+            self.midi.program_change(prog)
+        except Exception as e:
+            print("[seq] program_change error:", e)
+
+    def _schedule_step_notes(self, step_index: int, step_time: float):
+        step_dur = self._step_duration()
+        with self.song.lock:
+            mt = self.song.steps[step_index].microtiming
+        offset = mt * step_dur / 12.0
+        note_on_time = step_time + offset
+
+        def do_note_on(idx=step_index):
+            with self.song.lock:
+                s = self.song.steps[idx]
+                enabled = s.enabled
+                note = s.note
+                vel = velocity_to_midi(s.velocity)
+                on_time = max(0.1, min(4.0, s.on_time))
+            if not enabled:
+                return
+            self.midi.note_on(note, velocity=vel)
+            step_d = self._step_duration()
+            off_at = time.perf_counter() + on_time * step_d
+            self._enqueue(off_at, (lambda n=note: self.midi.note_off(n)))
+
+        self._enqueue(note_on_time, do_note_on)
+
+    def _fire_step(self, step_index: int, planned_time: float):
+        self._current_step = step_index
+        if self.on_step is not None:
+            try:
+                self.on_step(step_index)
+            except Exception as e:
+                print("[seq] on_step err:", e)
+
+        step_dur = self._step_duration()
+        with self.song.lock:
+            num = len(self.song.steps)
+        next_index = (step_index + 1) % num
+        next_step_time = planned_time + step_dur
+
+        self._enqueue(next_step_time, (lambda i=next_index, t=next_step_time: self._fire_step(i, t)))
+        self._schedule_step_notes(next_index, next_step_time)
+        if next_index == 0:
+            pc_time = next_step_time - 0.5 * step_dur
+            self._enqueue(pc_time, self._send_program_change)

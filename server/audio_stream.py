@@ -1,0 +1,504 @@
+"""Streaming pipeline with a two-channel mini-mixer.
+
+Signal path:
+    ┌─ WASAPI loopback ──┐
+    │ (channel A)        │
+    │                    ├── Mixer ── lameenc(MP3) ── HTTP /audio
+    │ FluidSource        │               ^
+    │ (channel B)        │               │
+    └────────────────────┘               bitrate switchable at runtime
+
+The WASAPI loopback callback is the clock: whenever it delivers N frames,
+the mixer pulls N frames from the fluid synth, sums with per-channel gain
+and mute, encodes, and broadcasts. Without WASAPI (sounddevice fallback,
+or no capture backend), the mixer runs on a wallclock thread so channel B
+alone can still stream.
+
+Encoder swap: changing the bitrate flushes the existing encoder and
+installs a new one under a lock. MP3 tolerates header changes mid-stream.
+"""
+import asyncio
+import platform
+import threading
+import time
+from typing import Optional, Tuple
+
+try:
+    import numpy as np
+    HAVE_NP = True
+except Exception as _e:
+    HAVE_NP = False
+    _NP_ERR = str(_e)
+else:
+    _NP_ERR = ""
+
+try:
+    import sounddevice as sd
+    HAVE_SD = True
+except Exception as _e:
+    HAVE_SD = False
+    _SD_ERR = str(_e)
+else:
+    _SD_ERR = ""
+
+try:
+    import lameenc
+    HAVE_LAME = True
+except Exception as _e:
+    HAVE_LAME = False
+    _LAME_ERR = str(_e)
+else:
+    _LAME_ERR = ""
+
+try:
+    import pyaudiowpatch as pyaudio
+    HAVE_PAW = True
+except Exception:
+    HAVE_PAW = False
+
+from server.fluid_source import FluidSource
+
+ALLOWED_BITRATES = (64, 96, 128, 160, 192, 256, 320)
+CAPTURE_MODES = ("off", "loopback", "input")
+
+
+class ChannelCfg:
+    __slots__ = ("gain", "mute")
+
+    def __init__(self, gain: float = 1.0, mute: bool = False):
+        self.gain = float(gain)
+        self.mute = bool(mute)
+
+    def effective(self) -> float:
+        return 0.0 if self.mute else self.gain
+
+    def to_dict(self) -> dict:
+        return {"gain": round(self.gain, 3), "mute": self.mute}
+
+
+class AudioStreamer:
+    DEFAULT_SR = 44100
+    CHANNELS = 2
+    BLOCKSIZE = 1024
+
+    def __init__(self):
+        self.enabled: bool = False
+        self.error: Optional[str] = None
+        self.bitrate_kbps: int = 128
+        self.source_desc: str = ""
+        self.sample_rate: int = self.DEFAULT_SR
+
+        # Capture mode is the user-selected source for channel A.
+        # "loopback" is the default on Windows (captures speaker output,
+        # which can feed back if you also play the stream on this machine);
+        # "input" uses sounddevice's default input device (line-in / mic);
+        # "off" produces silence on channel A.
+        self.capture_mode: str = "loopback"
+        self._capture_lock = threading.Lock()
+
+        # Mixer channels (initial values are the live defaults).
+        self.channels = {
+            "capture": ChannelCfg(gain=1.0, mute=False),
+            "synth":   ChannelCfg(gain=0.9, mute=False),
+        }
+
+        self.fluid = FluidSource(sample_rate=self.DEFAULT_SR)
+
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.subscribers: set = set()
+        self._encoder = None
+        self._enc_lock = threading.Lock()
+
+        self._sd_stream = None
+        self._paw = None
+        self._paw_stream = None
+
+        # wallclock thread (runs when no live capture backend is open)
+        self._wallclock_thread: Optional[threading.Thread] = None
+        self._wallclock_stop = threading.Event()
+
+    def set_loop(self, loop):
+        self.loop = loop
+
+    # ---- lifecycle ----
+
+    def start(self):
+        if not HAVE_LAME:
+            self.error = f"lameenc not available: {_LAME_ERR}"
+            print(f"[stream] {self.error}")
+            return
+        if not HAVE_NP:
+            self.error = f"numpy not available: {_NP_ERR}"
+            print(f"[stream] {self.error}")
+            return
+
+        desc, sample_rate = self._open_capture_for(self.capture_mode)
+        self.sample_rate = sample_rate
+        self.fluid.sample_rate = sample_rate
+        self.fluid.start()
+
+        with self._enc_lock:
+            self._encoder = self._make_encoder(sample_rate)
+
+        self.source_desc = desc or f"(capture: {self.capture_mode})"
+        self.enabled = True
+
+        if not self._has_live_capture():
+            self._start_wallclock()
+
+        print(
+            f"[stream] running @ {sample_rate}Hz, {self.bitrate_kbps}kbps MP3, "
+            f"capture={self.capture_mode} ({self.source_desc}), "
+            f"fluid={'on' if self.fluid.enabled else 'off'}"
+        )
+
+    def stop(self):
+        self.enabled = False
+        self._wallclock_stop.set()
+        if self._wallclock_thread is not None:
+            try:
+                self._wallclock_thread.join(timeout=0.5)
+            except Exception:
+                pass
+            self._wallclock_thread = None
+        if self._sd_stream is not None:
+            try:
+                self._sd_stream.stop()
+                self._sd_stream.close()
+            except Exception:
+                pass
+            self._sd_stream = None
+        self._cleanup_paw()
+        self.fluid.stop()
+        with self._enc_lock:
+            if self._encoder is not None:
+                try:
+                    self._encoder.flush()
+                except Exception:
+                    pass
+                self._encoder = None
+
+    # ---- encoder ----
+
+    def _make_encoder(self, sample_rate: int):
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(self.bitrate_kbps)
+        enc.set_in_sample_rate(sample_rate)
+        enc.set_channels(self.CHANNELS)
+        enc.set_quality(5)
+        return enc
+
+    def set_bitrate(self, kbps: int) -> int:
+        kbps = int(kbps)
+        if kbps not in ALLOWED_BITRATES:
+            # snap to nearest allowed
+            kbps = min(ALLOWED_BITRATES, key=lambda b: abs(b - kbps))
+        if kbps == self.bitrate_kbps:
+            return kbps
+        self.bitrate_kbps = kbps
+        if not HAVE_LAME:
+            return kbps
+        with self._enc_lock:
+            old = self._encoder
+            if old is not None:
+                try:
+                    tail = old.flush()
+                    if tail:
+                        self._broadcast(bytes(tail))
+                except Exception:
+                    pass
+            self._encoder = self._make_encoder(self.sample_rate)
+        print(f"[stream] bitrate -> {kbps} kbps")
+        return kbps
+
+    # ---- channel controls ----
+
+    def set_channel(self, name: str, gain: Optional[float] = None, mute: Optional[bool] = None) -> dict:
+        if name not in self.channels:
+            raise ValueError(f"unknown channel {name!r}")
+        ch = self.channels[name]
+        if gain is not None:
+            ch.gain = max(0.0, min(2.0, float(gain)))
+        if mute is not None:
+            ch.mute = bool(mute)
+        return ch.to_dict()
+
+    # ---- capture source ----
+
+    def _has_live_capture(self) -> bool:
+        return self._paw_stream is not None or self._sd_stream is not None
+
+    def _close_live_capture(self):
+        if self._sd_stream is not None:
+            try:
+                self._sd_stream.stop()
+                self._sd_stream.close()
+            except Exception:
+                pass
+            self._sd_stream = None
+        self._cleanup_paw()
+
+    def _open_capture_for(self, mode: str) -> Tuple[Optional[str], int]:
+        if mode == "off":
+            return "silent", self.sample_rate or self.DEFAULT_SR
+        if mode == "loopback":
+            if HAVE_PAW and platform.system() == "Windows":
+                try:
+                    return self._open_wasapi_loopback()
+                except Exception as e:
+                    print(f"[stream] WASAPI loopback unavailable ({e}); falling back to input")
+                    self._cleanup_paw()
+            # On non-Windows (or no pyaudiowpatch) there is no reliable
+            # "capture what the OS is playing" path — fall through to input.
+            mode = "input"
+        if mode == "input":
+            if HAVE_SD:
+                try:
+                    return self._open_sd_default()
+                except Exception as e:
+                    print(f"[stream] sounddevice capture failed ({e})")
+            return "input unavailable", self.sample_rate or self.DEFAULT_SR
+        return "silent", self.sample_rate or self.DEFAULT_SR
+
+    def set_capture_mode(self, mode: str) -> str:
+        if mode not in CAPTURE_MODES:
+            raise ValueError(f"unknown capture mode {mode!r}")
+        with self._capture_lock:
+            if mode == self.capture_mode and (self.enabled or not self.sample_rate):
+                return mode
+            # Stop wallclock so it doesn't race while we swap backends.
+            self._wallclock_stop.set()
+            if self._wallclock_thread is not None:
+                try:
+                    self._wallclock_thread.join(timeout=0.5)
+                except Exception:
+                    pass
+                self._wallclock_thread = None
+
+            self._close_live_capture()
+            prev_sr = self.sample_rate
+            desc, sample_rate = self._open_capture_for(mode)
+            self.capture_mode = mode
+            self.source_desc = desc or f"(capture: {mode})"
+
+            # If sample rate changed (e.g. loopback 48k → input 44.1k), swap encoder.
+            if sample_rate != prev_sr:
+                self.sample_rate = sample_rate
+                self.fluid.sample_rate = sample_rate
+                with self._enc_lock:
+                    if self._encoder is not None:
+                        try:
+                            self._encoder.flush()
+                        except Exception:
+                            pass
+                    self._encoder = self._make_encoder(sample_rate)
+
+            if not self._has_live_capture() and self.enabled:
+                self._start_wallclock()
+        print(f"[stream] capture -> {mode} ({self.source_desc})")
+        return mode
+
+    def _open_wasapi_loopback(self) -> Tuple[str, int]:
+        self._paw = pyaudio.PyAudio()
+        try:
+            wasapi_info = self._paw.get_host_api_info_by_type(pyaudio.paWASAPI)
+        except OSError as e:
+            raise RuntimeError(f"no WASAPI host API: {e}")
+        default_speakers = self._paw.get_device_info_by_index(wasapi_info["defaultOutputDevice"])
+        loopback = None
+        base_name = default_speakers["name"]
+        for d in self._paw.get_loopback_device_info_generator():
+            if base_name in d["name"]:
+                loopback = d
+                break
+        if loopback is None:
+            for d in self._paw.get_loopback_device_info_generator():
+                loopback = d
+                break
+        if loopback is None:
+            raise RuntimeError("no WASAPI loopback device found")
+
+        sr = int(loopback["defaultSampleRate"])
+        ch = min(int(loopback["maxInputChannels"]), self.CHANNELS)
+
+        def paw_callback(in_data, frame_count, time_info, status_flags):
+            try:
+                arr = np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch)
+                self._on_capture_block(arr)
+            except Exception as e:
+                print(f"[stream] capture callback err: {e}")
+            return (None, pyaudio.paContinue)
+
+        self._paw_stream = self._paw.open(
+            format=pyaudio.paFloat32,
+            channels=ch,
+            rate=sr,
+            frames_per_buffer=self.BLOCKSIZE,
+            input=True,
+            input_device_index=loopback["index"],
+            stream_callback=paw_callback,
+        )
+        return f'WASAPI loopback "{loopback["name"]}"', sr
+
+    def _open_sd_default(self) -> Tuple[str, int]:
+        def sd_callback(indata, frames, time_info, status):
+            try:
+                self._on_capture_block(indata)
+            except Exception as e:
+                print(f"[stream] capture callback err: {e}")
+
+        self._sd_stream = sd.InputStream(
+            samplerate=self.DEFAULT_SR,
+            channels=self.CHANNELS,
+            dtype="float32",
+            blocksize=self.BLOCKSIZE,
+            callback=sd_callback,
+        )
+        self._sd_stream.start()
+        try:
+            info = sd.query_devices(self._sd_stream.device, "input")
+            name = info["name"]
+        except Exception:
+            name = "default input"
+        return f'input "{name}"', self.DEFAULT_SR
+
+    # ---- wallclock pump (for synth-only mode) ----
+
+    def _start_wallclock(self):
+        self._wallclock_stop.clear()
+        t = threading.Thread(target=self._wallclock_run, daemon=True, name="smut-mix-wc")
+        t.start()
+        self._wallclock_thread = t
+
+    def _wallclock_run(self):
+        block_period = self.BLOCKSIZE / float(self.sample_rate)
+        next_time = time.perf_counter()
+        silence = np.zeros((self.BLOCKSIZE, self.CHANNELS), dtype=np.float32)
+        while not self._wallclock_stop.is_set():
+            self._on_capture_block(silence)
+            next_time += block_period
+            delay = next_time - time.perf_counter()
+            if delay > 0:
+                self._wallclock_stop.wait(timeout=delay)
+            elif delay < -block_period:
+                # fell far behind; resync so we don't burst-encode
+                next_time = time.perf_counter()
+
+    # ---- mixing + encoding ----
+
+    def _on_capture_block(self, captured: np.ndarray):
+        if not self.enabled:
+            return
+        if captured.ndim == 1:
+            captured = captured.reshape(-1, 1)
+        if captured.shape[1] == 1:
+            captured = np.repeat(captured, 2, axis=1)
+        elif captured.shape[1] > 2:
+            captured = captured[:, :2]
+
+        frames = captured.shape[0]
+        synth_block = self.fluid.read(frames)
+
+        g_cap = self.channels["capture"].effective()
+        g_syn = self.channels["synth"].effective()
+
+        if g_cap == 0.0 and g_syn == 0.0:
+            mixed = np.zeros_like(captured)
+        else:
+            mixed = captured * np.float32(g_cap) + synth_block * np.float32(g_syn)
+
+        np.clip(mixed, -1.0, 1.0, out=mixed)
+        pcm16 = (mixed * 32767.0).astype(np.int16)
+
+        with self._enc_lock:
+            enc = self._encoder
+            if enc is None:
+                return
+            try:
+                mp3 = enc.encode(pcm16.tobytes())
+            except Exception as e:
+                print(f"[stream] encode err: {e}")
+                return
+        if mp3:
+            self._broadcast(bytes(mp3))
+
+    # ---- subscriber fanout ----
+
+    def _broadcast(self, chunk: bytes):
+        loop = self.loop
+        if loop is None or not self.subscribers:
+            return
+        for q in list(self.subscribers):
+            try:
+                loop.call_soon_threadsafe(self._put_safely, q, chunk)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _put_safely(q, chunk):
+        try:
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            q.put_nowait(chunk)
+        except Exception:
+            pass
+
+    def subscribe(self) -> asyncio.Queue:
+        q = asyncio.Queue(maxsize=200)
+        self.subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q):
+        self.subscribers.discard(q)
+
+    # ---- status ----
+
+    def status(self) -> dict:
+        return {
+            "available": self.enabled,
+            "bitrate_kbps": self.bitrate_kbps,
+            "allowed_bitrates": list(ALLOWED_BITRATES),
+            "sample_rate": self.sample_rate,
+            "source": self.source_desc,
+            "error": self.error,
+            "listeners": len(self.subscribers),
+            "capture_mode": self.capture_mode,
+            "capture_modes": list(CAPTURE_MODES),
+            "channels": {
+                "capture": {
+                    **self.channels["capture"].to_dict(),
+                    "label": "capture",
+                    "desc": self.source_desc or "—",
+                    "available": self.capture_mode != "off" and self._has_live_capture(),
+                },
+                "synth": {
+                    **self.channels["synth"].to_dict(),
+                    "label": "synth",
+                    "desc": (self.fluid.soundfont_path.name
+                             if self.fluid.soundfont_path else "—"),
+                    "available": self.fluid.enabled,
+                    "error": self.fluid.error or None,
+                    "soundfont": (self.fluid.soundfont_path.name
+                                  if self.fluid.soundfont_path else None),
+                    "soundfonts": self.fluid.status().get("soundfonts", []),
+                },
+            },
+        }
+
+    def _cleanup_paw(self):
+        if self._paw_stream is not None:
+            try:
+                self._paw_stream.stop_stream()
+                self._paw_stream.close()
+            except Exception:
+                pass
+            self._paw_stream = None
+        if self._paw is not None:
+            try:
+                self._paw.terminate()
+            except Exception:
+                pass
+            self._paw = None
