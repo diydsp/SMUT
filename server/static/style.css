@@ -337,6 +337,67 @@ main {
 }
 .panic-btn:active { background: var(--bad); color: #000; }
 
+/* -------- listen + tape recorder row on the SONG panel -------- */
+.stream-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0 2px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border);
+}
+.stream-bar-gap { flex: 1; min-width: 12px; }
+.recorder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.rec-btn {
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  line-height: 1;
+  min-height: 24px;
+}
+.rec-btn:hover:not(:disabled) { background: #2a2e38; color: var(--text); }
+.rec-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.rec-start { color: #ffb3b4; }
+.rec-start.active {
+  background: #4d1f21;
+  color: #fff;
+  border-color: var(--bad);
+  box-shadow: 0 0 6px rgba(192, 88, 90, 0.6);
+  animation: recpulse 1.4s ease-in-out infinite;
+}
+.rec-pause.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+@keyframes recpulse {
+  50% { box-shadow: 0 0 2px rgba(192, 88, 90, 0.3); }
+}
+.rec-status {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  min-width: 42px;
+}
+.rec-status.active { color: var(--bad); }
+.rec-status.paused { color: var(--accent); }
+
 /* -------- audio tab layout -------- */
 .audio-header {
   display: flex;
@@ -522,11 +583,34 @@ main {
   flex-shrink: 0;
 }
 #inspiration .label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 10px;
   color: var(--muted);
   letter-spacing: 3px;
   text-transform: uppercase;
   margin-bottom: 8px;
+}
+#inspiration.collapsed .insp-bg { display: none; }
+.insp-toggle {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+.insp-toggle:hover { background: var(--panel-2); color: var(--text); }
+.insp-toggle.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 #inspiration img,
 #inspiration .insp-bg {
@@ -604,6 +688,27 @@ main {
   align-items: center;
   gap: 8px;
 }
+.chan-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.chan-sub select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 5px;
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+}
+.chan-sub .hint { cursor: help; font-size: 13px; }
 .chan.disabled .gain,
 .chan.disabled .mute-btn,
 .chan.disabled .gain-val {

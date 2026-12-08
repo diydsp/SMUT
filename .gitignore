@@ -22,6 +22,9 @@ soundfonts/*.sf2
 # Server creates/updates on every run.
 state.json
 
+# Tape-recorder output. Created when the user hits REC on the song panel.
+recordings/
+
 # Editor / OS cruft
 .vscode/
 .idea/

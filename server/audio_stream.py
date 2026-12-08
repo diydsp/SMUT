@@ -18,9 +18,11 @@ Encoder swap: changing the bitrate flushes the existing encoder and
 installs a new one under a lock. MP3 tolerates header changes mid-stream.
 """
 import asyncio
+import datetime as _dt
 import platform
 import threading
 import time
+from pathlib import Path as _Path
 from typing import Optional, Tuple
 
 try:
@@ -113,6 +115,18 @@ class AudioStreamer:
         self._opus_mux: Optional[OggOpusMuxer] = None
         # Cached Ogg header bytes for new subscribers to kick-start playback.
         self._opus_header_cache: bytes = b""
+        # --- recorder state ---
+        # Records the SAME encoded bytes we broadcast, tee'd to a file.
+        # record_state: "idle" | "recording" | "paused". The file stays open
+        # across pause (so resume continues the same file).
+        self._rec_lock = threading.Lock()
+        self.record_state: str = "idle"
+        self.record_path: Optional[_Path] = None
+        self._rec_fh = None
+        self._rec_bytes_written: int = 0
+        self._rec_started_at: float = 0.0
+        self._rec_total_seconds: float = 0.0  # excluding paused time
+        self._rec_last_resume: float = 0.0
 
         # Capture mode is the user-selected source for channel A.
         # "loopback" is the default on Windows (captures speaker output,
@@ -180,6 +194,12 @@ class AudioStreamer:
 
     def stop(self):
         self.enabled = False
+        # Close any open recording so the file isn't left truncated.
+        if self.record_state != "idle":
+            try:
+                self.record_stop()
+            except Exception as e:
+                print(f"[rec] stop on shutdown err: {e}")
         self._wallclock_stop.set()
         if self._wallclock_thread is not None:
             try:
@@ -289,6 +309,11 @@ class AudioStreamer:
             return self.codec
         if codec == self.codec:
             return codec
+        # Codec switch breaks whatever recording is open (the file would
+        # become half MP3, half Ogg Opus). Finalize it first.
+        if self.record_state != "idle":
+            print("[stream] codec switch finalizing recording")
+            self.record_stop()
         with self._enc_lock:
             self.codec = codec
             # Tear down the Opus side if we're leaving it; keep MP3 encoder
@@ -337,6 +362,112 @@ class AudioStreamer:
                     print(f"[stream] opus dtx err: {e}")
         print(f"[stream] opus_dtx -> {self.opus_dtx}")
         return self.opus_dtx
+
+    # ---- tape recorder ----
+    # The recorder tees whatever bytes we broadcast into a file: same codec,
+    # same bitrate, same framing. For Opus we include the Ogg header pages
+    # so the file is a self-contained .ogg; for MP3 the stream is already
+    # self-synchronising. Pause keeps the file open (resume continues the
+    # same file); stop closes it. Changing codec mid-recording stops the
+    # recorder so you don't end up with a Franken-file.
+
+    def _rec_dir(self) -> _Path:
+        from pathlib import Path as _P
+        return _P(__file__).resolve().parent.parent / "recordings"
+
+    def _rec_ext(self) -> str:
+        return "ogg" if self.codec == "opus" else "mp3"
+
+    def record_start(self) -> dict:
+        with self._rec_lock:
+            if self.record_state != "idle":
+                return self.record_status()
+            try:
+                d = self._rec_dir()
+                d.mkdir(parents=True, exist_ok=True)
+                ts = _dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+                path = d / f"smut-{ts}.{self._rec_ext()}"
+                self._rec_fh = open(path, "wb")
+                # For Opus, start the file with the OpusHead/OpusTags so it
+                # is a valid standalone Ogg Opus file.
+                if self.codec == "opus" and self._opus_header_cache:
+                    self._rec_fh.write(self._opus_header_cache)
+                    self._rec_bytes_written = len(self._opus_header_cache)
+                else:
+                    self._rec_bytes_written = 0
+                self.record_path = path
+                self.record_state = "recording"
+                now = time.monotonic()
+                self._rec_started_at = now
+                self._rec_last_resume = now
+                self._rec_total_seconds = 0.0
+            except Exception as e:
+                print(f"[rec] start failed: {e}")
+                self._rec_fh = None
+                self.record_path = None
+                self.record_state = "idle"
+        print(f"[rec] started -> {self.record_path}")
+        return self.record_status()
+
+    def record_pause(self) -> dict:
+        with self._rec_lock:
+            if self.record_state == "recording":
+                self._rec_total_seconds += time.monotonic() - self._rec_last_resume
+                self.record_state = "paused"
+                print(f"[rec] paused @ {self._rec_total_seconds:.1f}s")
+            elif self.record_state == "paused":
+                self._rec_last_resume = time.monotonic()
+                self.record_state = "recording"
+                print("[rec] resumed")
+        return self.record_status()
+
+    def record_stop(self) -> dict:
+        with self._rec_lock:
+            if self.record_state == "recording":
+                self._rec_total_seconds += time.monotonic() - self._rec_last_resume
+            final_path = self.record_path
+            final_bytes = self._rec_bytes_written
+            final_secs = self._rec_total_seconds
+            if self._rec_fh is not None:
+                try:
+                    self._rec_fh.flush()
+                    self._rec_fh.close()
+                except Exception as e:
+                    print(f"[rec] close err: {e}")
+                self._rec_fh = None
+            self.record_state = "idle"
+            self.record_path = None
+            self._rec_bytes_written = 0
+            self._rec_total_seconds = 0.0
+        if final_path:
+            print(f"[rec] stopped -> {final_path} ({final_bytes} bytes, {final_secs:.1f}s)")
+        return self.record_status()
+
+    def record_status(self) -> dict:
+        secs = self._rec_total_seconds
+        if self.record_state == "recording":
+            secs = secs + (time.monotonic() - self._rec_last_resume)
+        return {
+            "state": self.record_state,
+            "path": str(self.record_path) if self.record_path else None,
+            "filename": self.record_path.name if self.record_path else None,
+            "bytes": self._rec_bytes_written,
+            "seconds": round(secs, 1),
+            "codec": self.codec,
+        }
+
+    def _rec_write(self, chunk: bytes):
+        # Called from the broadcast hot path. Keep it cheap.
+        if self.record_state != "recording":
+            return
+        fh = self._rec_fh
+        if fh is None:
+            return
+        try:
+            fh.write(chunk)
+            self._rec_bytes_written += len(chunk)
+        except Exception as e:
+            print(f"[rec] write err: {e}")
 
     # ---- channel controls ----
 
@@ -572,6 +703,9 @@ class AudioStreamer:
     # ---- subscriber fanout ----
 
     def _broadcast(self, chunk: bytes):
+        # Tee recording bytes BEFORE subscriber delivery — if the loop is
+        # None or there are no listeners, we still want the file written.
+        self._rec_write(chunk)
         loop = self.loop
         if loop is None or not self.subscribers:
             return
@@ -624,6 +758,7 @@ class AudioStreamer:
             "opus_error": self.opus_error,
             "opus_fec": self.opus_fec,
             "opus_dtx": self.opus_dtx,
+            "recording": self.record_status(),
             "sample_rate": self.sample_rate,
             "source": self.source_desc,
             "error": self.error,

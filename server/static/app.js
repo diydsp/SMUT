@@ -488,10 +488,10 @@ function setConn(ok, label) {
 
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  setConn(false, 'connecting…');
+  setConn(false, 'connecting to server…');
   ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => setConn(true, 'connected');
-  ws.onclose = () => { setConn(false, 'disconnected'); setTimeout(connect, 1000); };
+  ws.onopen = () => setConn(true, 'connected to server');
+  ws.onclose = () => { setConn(false, 'disconnected from server'); setTimeout(connect, 1000); };
   ws.onerror = () => {};
   ws.onmessage = (ev) => {
     let msg;
@@ -529,6 +529,61 @@ btnStop.addEventListener('click',  () => send({ type: 'transport', action: 'stop
 document.getElementById('btnPanic').addEventListener('click', () => {
   send({ type: 'transport', action: 'panic' });
 });
+
+// --- recorder (server-side tape recorder, buttons in the song panel) ---
+// REC / PAUSE / STOP send {type:'record', action:'start'|'pause'|'stop'}.
+// The server tees its encoded output (MP3 or Ogg Opus) into a file under
+// smut/recordings/smut-TIMESTAMP.{mp3,ogg}. State is driven by the
+// audio.recording field in the WS state message.
+const recStartEl  = document.getElementById('recStart');
+const recPauseEl  = document.getElementById('recPause');
+const recStopEl   = document.getElementById('recStop');
+const recStatusEl = document.getElementById('recStatus');
+function sendRecord(action) { send({ type: 'record', action }); }
+if (recStartEl) recStartEl.addEventListener('click', () => sendRecord('start'));
+if (recPauseEl) recPauseEl.addEventListener('click', () => sendRecord('pause'));
+if (recStopEl)  recStopEl.addEventListener('click',  () => sendRecord('stop'));
+
+function fmtDuration(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function applyRecording(r) {
+  if (!r || !recStatusEl) return;
+  const state = r.state || 'idle';
+  const recording = state === 'recording';
+  const paused    = state === 'paused';
+  const idle      = state === 'idle';
+  recStartEl.classList.toggle('active', recording || paused);
+  recPauseEl.classList.toggle('active', paused);
+  recStartEl.disabled = recording || paused;
+  recPauseEl.disabled = idle;
+  recStopEl.disabled  = idle;
+  // Base for the local tick: rebase every state change.
+  _recTickBase = {
+    recording,
+    baseSeconds: Number(r.seconds) || 0,
+    baseAt: performance.now(),
+  };
+  recStatusEl.className = 'rec-status';
+  if (recording) {
+    recStatusEl.classList.add('active');
+    recStatusEl.textContent = `REC ${fmtDuration(r.seconds || 0)}`;
+  } else if (paused) {
+    recStatusEl.classList.add('paused');
+    recStatusEl.textContent = `PAUSED ${fmtDuration(r.seconds || 0)}`;
+  } else {
+    recStatusEl.textContent = '';
+  }
+  recStartEl.title = idle
+    ? 'Record: start writing the server-side encoded stream to recordings/.'
+    : recording
+      ? (r.filename ? `Recording → ${r.filename}` : 'Recording')
+      : 'Paused — file stays open, press REC to resume';
+}
 
 // --- audio stream (listen button) ---
 // The server is always producing the mixdown — clicking "listen" just opens
@@ -655,7 +710,21 @@ function applyAudio(a) {
     opusDtxEl.checked = !!a.opus_dtx;
     if (opusDtxLabelEl) opusDtxLabelEl.textContent = a.opus_dtx ? 'on' : 'off';
   }
+  if (a.recording) applyRecording(a.recording);
 }
+
+// While recording is active, tick the status label locally so it reads mm:ss
+// in real time without waiting for the next WS state message.
+let _recTickBase = { recording: false, baseSeconds: 0, baseAt: 0 };
+function recLocalTick() {
+  if (_recTickBase.recording && recStatusEl) {
+    const elapsed = (performance.now() - _recTickBase.baseAt) / 1000;
+    const total = _recTickBase.baseSeconds + elapsed;
+    recStatusEl.textContent = `REC ${fmtDuration(total)}`;
+  }
+  setTimeout(recLocalTick, 500);
+}
+setTimeout(recLocalTick, 500);
 
 function applyRouting(r) {
   if (!r) return;
@@ -865,13 +934,18 @@ if (opusDtxEl) {
   });
 }
 
-// Inspiration: a <div> with background-image. Using a <div> instead of an
-// <img> element sidesteps Firefox 88 (Ubuntu 16-era) which throws
-// uncatchable moz-page-thumb errors when it tries to generate a thumbnail
-// for a cross-origin image. A detached Image() is still used to preflight
-// the URL so we don't set a broken background-image.
+// Inspiration: a <div> with background-image. Behind an enable button and
+// collapsed by default. Fetching cross-origin images from picsum turned
+// out to trip old Firefox's activity-stream.bundle.js thumbnail generator,
+// and the panel isn't core to the editor, so new clients pay no cost for
+// it until they turn it on. Preference persists per-browser.
 const inspBg = document.getElementById('inspImg');
+const inspPanel = document.getElementById('inspiration');
+const inspToggle = document.getElementById('inspToggle');
 let inspFailCount = 0;
+let inspTimer = null;
+let inspEnabled = false;
+
 function refreshInspiration() {
   try {
     const seed = Math.floor(Math.random() * 1_000_000);
@@ -883,15 +957,34 @@ function refreshInspiration() {
     };
     probe.onerror = () => {
       inspFailCount += 1;
-      if (inspFailCount >= 3) {
-        const panel = document.getElementById('inspiration');
-        if (panel) panel.style.display = 'none';
-      }
+      if (inspFailCount >= 3) stopInspiration('load failed');
     };
     probe.src = url;
   } catch (e) {
     console.warn('[inspiration] load failed:', e);
   }
+}
+function startInspiration() {
+  inspEnabled = true;
+  if (inspPanel) inspPanel.classList.remove('collapsed');
+  if (inspToggle) { inspToggle.classList.add('active'); inspToggle.textContent = 'disable'; }
+  refreshInspiration();
+  if (inspTimer == null) inspTimer = setInterval(refreshInspiration, 60_000);
+  try { localStorage.setItem('smut.inspiration', '1'); } catch {}
+}
+function stopInspiration(_why) {
+  inspEnabled = false;
+  if (inspPanel) inspPanel.classList.add('collapsed');
+  if (inspToggle) { inspToggle.classList.remove('active'); inspToggle.textContent = 'enable'; }
+  if (inspTimer != null) { clearInterval(inspTimer); inspTimer = null; }
+  if (inspBg) inspBg.style.backgroundImage = '';
+  try { localStorage.setItem('smut.inspiration', '0'); } catch {}
+}
+if (inspToggle) {
+  inspToggle.addEventListener('click', () => {
+    if (inspEnabled) stopInspiration('toggle');
+    else startInspiration();
+  });
 }
 // Belt-and-braces: if any stray <img> error bubbles up anyway (an inline
 // one injected by a browser extension, say), eat it so the rest of the
@@ -903,8 +996,10 @@ window.addEventListener('error', (e) => {
     return false;
   }
 }, true);
-refreshInspiration();
-setInterval(refreshInspiration, 60_000);
+// Restore preference, but only if explicitly set to '1' — default stays off.
+try {
+  if (localStorage.getItem('smut.inspiration') === '1') startInspiration();
+} catch {}
 
 renderVizGrid();
 updateSelInfo();

@@ -430,6 +430,23 @@ def _handle_edit(msg: dict) -> bool:
             print(f"[smut] opus_dtx err: {e}")
         broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
         return False
+    elif t == "record":
+        # action: "start" | "pause" | "stop". Pause toggles into/out of
+        # paused state from recording; see record_pause().
+        action = str(msg.get("action", "")).lower()
+        try:
+            if action == "start":
+                audio_streamer.record_start()
+            elif action == "pause":
+                audio_streamer.record_pause()
+            elif action == "stop":
+                audio_streamer.record_stop()
+            else:
+                print(f"[smut] unknown record action {action!r}")
+        except Exception as e:
+            print(f"[smut] record err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
     elif t == "capture":
         try:
             audio_streamer.set_capture_mode(str(msg["mode"]))

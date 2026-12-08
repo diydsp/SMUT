@@ -6,7 +6,7 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261207c">
+  <link rel="stylesheet" href="style.css?v=20261207d">
 </head>
 <body>
   <header>
@@ -22,8 +22,8 @@
         <span id="progName">&mdash;</span>
         <button id="progUp" aria-label="program up">+</button>
       </div>
-      <label class="midi-ch" title="USB MIDI channel (1&ndash;16) &mdash; what the USB MIDI port sends on. Local MIDI always goes to channel 1.">
-        <span class="k">MIDI CH</span>
+      <label class="midi-ch" title="USB MIDI OUT channel (1&ndash;16). Local MIDI always goes to channel 1.">
+        <span class="k">MIDI OUT CH</span>
         <select id="usbMidiChannel">
           <!-- populated by JS -->
         </select>
@@ -38,7 +38,7 @@
 
   <nav class="tabs" role="tablist" aria-label="panels">
     <button class="tab-btn active" role="tab" data-tab="song" aria-selected="true">SONG</button>
-    <button class="tab-btn"        role="tab" data-tab="audio" aria-selected="false">AUDIO &amp; ROUTING</button>
+    <button class="tab-btn"        role="tab" data-tab="audio" aria-selected="false">SERVER CONTROL</button>
   </nav>
 
   <main>
@@ -61,6 +61,18 @@
               </select>
             </span>
           </div>
+
+          <div class="stream-bar" aria-label="listen &amp; record">
+            <button id="listenBtn" class="listen-btn" title="Listen to the server-side encoded stream (opens /audio in your browser)" disabled>&#128264; listen</button>
+            <span id="listenStatus" class="listen-status" aria-live="polite"></span>
+            <span class="stream-bar-gap" aria-hidden="true"></span>
+            <div class="recorder" title="Tape recorder: dumps the server-side encoded stream to recordings/smut-TIMESTAMP.{mp3,ogg}">
+              <button id="recStart" class="rec-btn rec-start" aria-label="record">&#9679;&nbsp;REC</button>
+              <button id="recPause" class="rec-btn rec-pause" aria-label="pause recording" disabled>&#10073;&#10073;</button>
+              <button id="recStop"  class="rec-btn rec-stop"  aria-label="stop recording"  disabled>&#9632;</button>
+              <span id="recStatus" class="rec-status" aria-live="polite"></span>
+            </div>
+          </div>
           <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <g id="vizGrid"></g>
             <rect id="vizCursor" x="0" y="0.5" width="10" height="23" visibility="hidden"></rect>
@@ -69,8 +81,11 @@
           </svg>
           <div id="track"></div>
         </section>
-        <aside id="inspiration">
-          <div class="label">inspiration</div>
+        <aside id="inspiration" class="collapsed">
+          <div class="label">
+            inspiration
+            <button id="inspToggle" class="insp-toggle" title="Fetch a random image once per minute from picsum.photos. Off by default so old browsers and slow clients don't pay for a cross-origin fetch they didn't ask for.">enable</button>
+          </div>
           <!-- <div> background-image instead of <img> avoids Firefox 88's
                moz-page-thumb cross-origin error cascade. -->
           <div id="inspImg" class="insp-bg" role="img" aria-label="random image for musical inspiration"></div>
@@ -88,13 +103,8 @@
       </div>
     </section>
 
-    <!-- ============ AUDIO & ROUTING TAB ============ -->
+    <!-- ============ SERVER CONTROL TAB ============ -->
     <section class="tab-panel hidden" id="tab-audio" role="tabpanel">
-      <div class="audio-header">
-        <button id="listenBtn" class="listen-btn" title="Listen to the stream" disabled>&#128264; listen</button>
-        <span id="listenStatus" class="listen-status" aria-live="polite"></span>
-      </div>
-
       <div id="mixer" class="mixer" aria-label="stream mixer">
         <div class="mixer-title">STREAM MIXER</div>
         <div class="chan" data-channel="capture">
@@ -106,6 +116,15 @@
             <input type="range" min="0" max="150" step="1" value="100" class="gain" id="gainCapture">
             <span class="gain-val" id="gainCaptureVal">1.00</span>
             <button class="mute-btn" id="muteCapture" title="mute A">M</button>
+          </div>
+          <div class="chan-sub">
+            <span class="k">AUDIO&nbsp;INPUT&nbsp;SOURCE</span>
+            <select id="captureMode" title="What feeds channel A">
+              <option value="loopback">loopback (speakers)</option>
+              <option value="input">input (line-in / mic)</option>
+              <option value="off">off (silent)</option>
+            </select>
+            <span class="hint" id="captureHint" title="Loopback captures whatever the OS plays; listen on the same machine causes feedback.">&#9432;</span>
           </div>
         </div>
         <div class="chan" data-channel="synth">
@@ -124,17 +143,8 @@
         </div>
       </div>
 
-      <div class="routing" aria-label="midi &amp; input routing">
-        <div class="routing-title">MIDI &amp; INPUT</div>
-        <div class="routing-cell">
-          <span class="k">AUDIO&nbsp;INPUT&nbsp;SOURCE</span>
-          <select id="captureMode" title="What feeds channel A">
-            <option value="loopback">loopback (speakers)</option>
-            <option value="input">input (line-in / mic)</option>
-            <option value="off">off (silent)</option>
-          </select>
-          <span class="hint" id="captureHint" title="Loopback captures whatever the OS plays; listen on the same machine causes feedback.">&#9432;</span>
-        </div>
+      <div class="routing" aria-label="midi output routing">
+        <div class="routing-title">MIDI OUTPUT</div>
         <div class="routing-cell">
           <span class="k">SEND&nbsp;NOTES&nbsp;TO&nbsp;LOCAL&nbsp;MIDI</span>
           <label class="switch">
@@ -228,6 +238,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261207c"></script>
+  <script src="app.js?v=20261207d"></script>
 </body>
 </html>
