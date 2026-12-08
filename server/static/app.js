@@ -106,8 +106,7 @@ const fecCellEl        = document.getElementById('fecCell');
 const opusDtxEl        = document.getElementById('opusDtx');
 const opusDtxLabelEl   = document.getElementById('opusDtxLabel');
 const dtxCellEl        = document.getElementById('dtxCell');
-const dragToggleEl     = document.getElementById('dragToggle');
-const dragModeEl       = document.getElementById('dragMode');
+const dragHudEl        = document.getElementById('dragHud');
 
 // --- tabs (song / audio) ---
 const tabButtons = document.querySelectorAll('.tab-btn');
@@ -151,27 +150,86 @@ window.addEventListener('resize', () => { IS_PHONE = recomputePhone(); });
 console.log('[SMUT] phone mode:', IS_PHONE, 'touch=' + _hasTouch);
 
 // --- drag-edit state ---
-// Toggle enters a mode where touching a cell + dragging edits its parameters
-// instead of moving focus. X drag is always microtiming; Y drag edits what
-// the mode picker shows (pitch / velocity / length).
-let dragMode = false;
-let dragModePick = 'note';
-try {
-  const savedDM = localStorage.getItem('smut.dragModePick');
-  if (savedDM) dragModePick = savedDM;
-} catch {}
-function setDragMode(on) {
-  dragMode = !!on;
-  dragToggleEl.classList.toggle('active', dragMode);
-  document.body.classList.toggle('drag-mode', dragMode);
+// Phone mode: any touch-drag on a step edits whichever attribute the X and Y
+// axis radios say. A tap (negligible movement) still toggles the step. The
+// axis assignment is fully independent — e.g. X=note, Y=vel lets the user
+// draw melody+dynamics with a single swipe.
+// Attribute options: note (pitch), vel (velocity), len (on_time), pos
+// (microtiming). The "pos" axis fine-shifts within a step; the big "move
+// to another step" action stays in keyboard land to avoid accidents.
+const DRAG_PX_PER_UNIT = { note: 14, vel: 18, len: 20, pos: 10 };
+function readAxis(name, dflt) {
+  try {
+    const saved = localStorage.getItem('smut.drag' + name.toUpperCase());
+    if (saved) return saved;
+  } catch {}
+  const el = document.querySelector(`input[name="drag${name}"]:checked`);
+  return (el && el.value) || dflt;
 }
-if (dragToggleEl) dragToggleEl.addEventListener('click', () => setDragMode(!dragMode));
-if (dragModeEl) {
-  dragModeEl.value = dragModePick;
-  dragModeEl.addEventListener('change', () => {
-    dragModePick = dragModeEl.value;
-    try { localStorage.setItem('smut.dragModePick', dragModePick); } catch {}
-  });
+let dragX = readAxis('X', 'pos');
+let dragY = readAxis('Y', 'note');
+function syncAxisRadios() {
+  for (const r of document.querySelectorAll('input[name="dragX"]')) r.checked = (r.value === dragX);
+  for (const r of document.querySelectorAll('input[name="dragY"]')) r.checked = (r.value === dragY);
+}
+syncAxisRadios();
+document.querySelectorAll('input[name="dragX"]').forEach(r => r.addEventListener('change', () => {
+  if (r.checked) { dragX = r.value; try { localStorage.setItem('smut.dragX', dragX); } catch {} }
+}));
+document.querySelectorAll('input[name="dragY"]').forEach(r => r.addEventListener('change', () => {
+  if (r.checked) { dragY = r.value; try { localStorage.setItem('smut.dragY', dragY); } catch {} }
+}));
+
+function fireAxisDelta(pick, step, deltaUnits) {
+  if (!deltaUnits) return;
+  if (pick === 'note')     send({ type: 'nudge_note',       step, delta: deltaUnits });
+  else if (pick === 'vel') send({ type: 'nudge_velocity',   step, delta: deltaUnits });
+  else if (pick === 'len') send({ type: 'nudge_on_time',    step, delta: deltaUnits * 0.1 });
+  else if (pick === 'pos') send({ type: 'nudge_microtiming', step, delta: deltaUnits });
+}
+function axisLabel(pick) {
+  return { note: 'pitch', vel: 'velocity', len: 'length', pos: 'position' }[pick] || pick;
+}
+function axisValue(pick, s) {
+  if (!s) return '—';
+  if (pick === 'note') return noteName(s.note);
+  if (pick === 'vel')  return 'v' + s.velocity;
+  if (pick === 'len')  return 't' + Number(s.on_time).toFixed(1);
+  if (pick === 'pos')  return 'μ' + (s.microtiming >= 0 ? '+' + s.microtiming : s.microtiming);
+  return '—';
+}
+function showDragHud(step) {
+  if (!dragHudEl) return;
+  dragHudEl.hidden = false;
+  updateDragHud(step);
+}
+function hideDragHud() {
+  if (dragHudEl) dragHudEl.hidden = true;
+}
+function updateDragHud(step) {
+  if (!dragHudEl || !state) return;
+  const s = state.steps[step];
+  if (!s) return;
+  // Headline is Y attribute (that's what the finger's primary motion
+  // tracks); X attribute shown below. Keeps the most interesting value
+  // big and visible from across the phone.
+  const headlineLabel = axisLabel(dragY);
+  const headline = axisValue(dragY, s);
+  const subLabel = axisLabel(dragX);
+  const sub = axisValue(dragX, s);
+  dragHudEl.innerHTML = '';
+  const stepLine = document.createElement('div');
+  stepLine.className = 'hud-step';
+  stepLine.textContent = `STEP ${String(step + 1).padStart(2, '0')}`;
+  dragHudEl.appendChild(stepLine);
+  const main = document.createElement('div');
+  main.className = 'hud-main';
+  main.textContent = `${headlineLabel}: ${headline}`;
+  dragHudEl.appendChild(main);
+  const subEl = document.createElement('div');
+  subEl.className = 'hud-sub';
+  subEl.innerHTML = `${subLabel}: <span class="hud-hi">${sub}</span>`;
+  dragHudEl.appendChild(subEl);
 }
 
 let ws = null;
@@ -204,55 +262,44 @@ function buildCells(count) {
     });
 
     // --- pointer drag-edit (phone) ---
-    // In drag mode: pointerdown focuses the cell as "selected", and
-    // horizontal/vertical motion past a threshold nudges parameters.
-    // Nothing is sent on a tap-without-move except the normal click→toggle
-    // the mousedown/click handlers above already produce.
-    let drag = null; // {startX, startY, lastDx, lastDy, step}
+    // Any touch-drag past 6 px edits attributes per the X/Y radio picks.
+    // Tap (no meaningful motion) falls through to the regular click→toggle.
+    // Mouse always keeps click-to-toggle so the desktop keyboard flow is
+    // untouched.
+    let drag = null; // {startX, startY, lastXUnits, lastYUnits, step}
     cell.addEventListener('pointerdown', (e) => {
-      if (!dragMode) return;
-      // Only intercept touch/pen; mouse keeps click-to-toggle.
+      if (!document.body.classList.contains('phone')) return;
       if (e.pointerType === 'mouse') return;
-      drag = { startX: e.clientX, startY: e.clientY, lastDx: 0, lastDy: 0, step: i };
+      drag = { startX: e.clientX, startY: e.clientY, lastXUnits: 0, lastYUnits: 0, step: i };
       cell.classList.add('dragging');
       try { cell.setPointerCapture(e.pointerId); } catch {}
       cell.focus();
+      showDragHud(i);
       e.preventDefault();
     });
     cell.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.startX;
       const dy = e.clientY - drag.startY;
-      // Horizontal: one microtiming step per 12 CSS px.
-      const nx = Math.trunc(dx / 12);
-      const pdx = nx - Math.trunc(drag.lastDx / 12);
-      if (nx !== Math.trunc(drag.lastDx / 12)) {
-        send({ type: 'nudge_microtiming', step: drag.step, delta: pdx });
-      }
-      drag.lastDx = dx;
-      // Vertical: one unit per ~14 CSS px, inverted (up = +).
-      const stepPx = dragModePick === 'on_time' ? 24 : 14;
-      const ny = -Math.trunc(dy / stepPx);
-      const pdy = ny - (-Math.trunc(drag.lastDy / stepPx));
-      if (ny !== -Math.trunc(drag.lastDy / stepPx)) {
-        if (dragModePick === 'note') {
-          send({ type: 'nudge_note', step: drag.step, delta: pdy });
-        } else if (dragModePick === 'velocity') {
-          send({ type: 'nudge_velocity', step: drag.step, delta: pdy });
-        } else if (dragModePick === 'on_time') {
-          send({ type: 'nudge_on_time', step: drag.step, delta: pdy * 0.1 });
-        }
-      }
-      drag.lastDy = dy;
+      const xUnits = Math.trunc(dx / DRAG_PX_PER_UNIT[dragX]);
+      // Y is inverted: up = positive.
+      const yUnits = -Math.trunc(dy / DRAG_PX_PER_UNIT[dragY]);
+      const xDelta = xUnits - drag.lastXUnits;
+      const yDelta = yUnits - drag.lastYUnits;
+      if (xDelta !== 0) fireAxisDelta(dragX, drag.step, xDelta);
+      if (yDelta !== 0) fireAxisDelta(dragY, drag.step, yDelta);
+      drag.lastXUnits = xUnits;
+      drag.lastYUnits = yUnits;
+      if (xDelta || yDelta) updateDragHud(drag.step);
     });
     const endDrag = (e) => {
       if (!drag) return;
-      // If the pointer barely moved, treat it as a toggle too — so a tap
-      // in drag mode still turns the step on/off. Threshold 6 px.
-      const moved = Math.abs(drag.lastDx) > 6 || Math.abs(drag.lastDy) > 6;
+      // A finger that barely moved counts as a tap → toggle the step.
+      const moved = Math.abs(drag.lastXUnits) > 0 || Math.abs(drag.lastYUnits) > 0;
       if (!moved) send({ type: 'toggle', step: drag.step });
       drag = null;
       cell.classList.remove('dragging');
+      hideDragHud();
       try { cell.releasePointerCapture(e.pointerId); } catch {}
     };
     cell.addEventListener('pointerup', endDrag);
@@ -352,6 +399,61 @@ function setVizPlayhead(step) {
   const x = step * 10 + 5;
   vizPlayhead.setAttribute('x1', x);
   vizPlayhead.setAttribute('x2', x);
+}
+
+// --- viz click → jump focus ---
+// Click on a note rect to jump the cursor to that step. If several notes
+// overlap under the click, remember the set sorted by step and cycle
+// through them on repeat clicks. An empty click just focuses the step the
+// grid column maps to.
+let _vizClickCycle = { key: '', idx: -1 };
+function vizStepFromEvent(e) {
+  const r = vizSvg.getBoundingClientRect();
+  if (r.width <= 0) return 0;
+  // SVG viewBox is 160x24; map clientX linearly.
+  const vbX = (e.clientX - r.left) / r.width * 160;
+  return Math.max(0, Math.min(15, Math.floor(vbX / 10))), vbX;
+}
+function vizNotesAt(vbX, steps) {
+  const hits = [];
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (!s.enabled) continue;
+    const mt = s.microtiming ?? 0;
+    const sx = i * 10 + (mt / 12) * 10;
+    const sw = Math.max(0.6, Number(s.on_time) * 10);
+    if (vbX >= sx && vbX <= sx + sw) hits.push(i);
+  }
+  hits.sort((a, b) => a - b);
+  return hits;
+}
+function onVizClick(e) {
+  if (!state || !cells.length) return;
+  const r = vizSvg.getBoundingClientRect();
+  if (r.width <= 0) return;
+  const vbX = (e.clientX - r.left) / r.width * 160;
+  const columnStep = Math.max(0, Math.min(cells.length - 1, Math.floor(vbX / 10)));
+  const hits = vizNotesAt(vbX, state.steps);
+  let target;
+  if (hits.length) {
+    const key = hits.join(',');
+    if (_vizClickCycle.key === key) {
+      _vizClickCycle.idx = (_vizClickCycle.idx + 1) % hits.length;
+    } else {
+      _vizClickCycle = { key, idx: 0 };
+    }
+    target = hits[_vizClickCycle.idx];
+  } else {
+    _vizClickCycle = { key: '', idx: -1 };
+    target = columnStep;
+  }
+  const cell = cells[target];
+  if (cell) cell.focus();
+}
+const vizSvg = document.getElementById('viz');
+if (vizSvg) {
+  vizSvg.style.cursor = 'pointer';
+  vizSvg.addEventListener('click', onVizClick);
 }
 
 function updateFocus() {
@@ -519,6 +621,34 @@ bpmEl.addEventListener('change', () => {
   const v = parseInt(bpmEl.value, 10);
   if (!isNaN(v)) send({ type: 'bpm', bpm: v });
 });
+// Big +/- tempo buttons next to the BPM input. Clamp here so the server
+// never sees garbage from a stale local value.
+function nudgeBpm(delta) {
+  const cur = state && state.bpm ? state.bpm : parseInt(bpmEl.value, 10) || 120;
+  const next = Math.max(20, Math.min(300, cur + delta));
+  bpmEl.value = next;
+  send({ type: 'bpm', bpm: next });
+}
+const bpmUpBtn = document.getElementById('bpmUp');
+const bpmDownBtn = document.getElementById('bpmDown');
+if (bpmUpBtn)   bpmUpBtn.addEventListener('click',   () => nudgeBpm(+1));
+if (bpmDownBtn) bpmDownBtn.addEventListener('click', () => nudgeBpm(-1));
+
+// Pattern rotation on , and . keys (Reason / FL convention). Shift gives
+// 4-step jumps so you can swing the pattern by a beat. Only fires when no
+// input is focused (otherwise it'd eat typing into BPM, step, etc.).
+window.addEventListener('keydown', (e) => {
+  const ae = document.activeElement;
+  const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA');
+  // Cells accept arrow keys; rotate only when a cell is focused or nothing is.
+  const cellFocused = ae && ae.classList && ae.classList.contains('cell');
+  if (typing && !cellFocused) return;
+  if (e.key === ',' && !e.ctrlKey && !e.metaKey) {
+    send({ type: 'rotate', delta: e.shiftKey ? -4 : -1 }); e.preventDefault();
+  } else if (e.key === '.' && !e.ctrlKey && !e.metaKey) {
+    send({ type: 'rotate', delta: e.shiftKey ? +4 : +1 }); e.preventDefault();
+  }
+});
 
 progUpBtn.addEventListener('click',   () => send({ type: 'nudge_program', delta: +1 }));
 progDownBtn.addEventListener('click', () => send({ type: 'nudge_program', delta: -1 }));
@@ -569,15 +699,31 @@ function applyRecording(r) {
     baseAt: performance.now(),
   };
   recStatusEl.className = 'rec-status';
-  if (recording) {
-    recStatusEl.classList.add('active');
-    recStatusEl.textContent = `REC ${fmtDuration(r.seconds || 0)}`;
-  } else if (paused) {
-    recStatusEl.classList.add('paused');
-    recStatusEl.textContent = `PAUSED ${fmtDuration(r.seconds || 0)}`;
-  } else {
-    recStatusEl.textContent = '';
+  recStatusEl.innerHTML = '';
+  if (idle) return;
+  // Show filename on line 1 (most important: where it saved), containing
+  // directory on line 2, elapsed time on line 3. Keeps the one-line overflow
+  // issue off the phone screen.
+  const label = recording ? 'REC' : 'PAUSED';
+  recStatusEl.classList.add(recording ? 'active' : 'paused');
+  if (r.filename) {
+    const file = document.createElement('div');
+    file.className = 'rec-file';
+    file.textContent = r.filename;
+    recStatusEl.appendChild(file);
   }
+  if (r.path) {
+    const dir = document.createElement('div');
+    dir.className = 'rec-dir';
+    // Strip filename from the end of path to show the directory.
+    const idx = Math.max(r.path.lastIndexOf('/'), r.path.lastIndexOf('\\'));
+    dir.textContent = idx > 0 ? r.path.slice(0, idx) : r.path;
+    recStatusEl.appendChild(dir);
+  }
+  const t = document.createElement('div');
+  t.className = 'rec-time';
+  t.textContent = `${label} ${fmtDuration(r.seconds || 0)}`;
+  recStatusEl.appendChild(t);
   recStartEl.title = idle
     ? 'Record: start writing the server-side encoded stream to recordings/.'
     : recording
@@ -720,7 +866,8 @@ function recLocalTick() {
   if (_recTickBase.recording && recStatusEl) {
     const elapsed = (performance.now() - _recTickBase.baseAt) / 1000;
     const total = _recTickBase.baseSeconds + elapsed;
-    recStatusEl.textContent = `REC ${fmtDuration(total)}`;
+    const timeLine = recStatusEl.querySelector('.rec-time');
+    if (timeLine) timeLine.textContent = `REC ${fmtDuration(total)}`;
   }
   setTimeout(recLocalTick, 500);
 }

@@ -366,6 +366,10 @@ def _handle_edit(msg: dict) -> bool:
             song.program = max(0, min(127, song.program + delta))
         sequencer.request_program_change()
         return True
+    elif t == "rotate":
+        delta = int(msg.get("delta", 0))
+        song.rotate(delta)
+        return True
     elif t == "transport":
         action = msg.get("action")
         if action == "play":

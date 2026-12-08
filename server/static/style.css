@@ -69,7 +69,37 @@ h1 {
   color: var(--muted);
 }
 
-.bpm { display: inline-flex; align-items: center; gap: 8px; }
+.bpm { display: inline-flex; align-items: center; gap: 6px; }
+.bpm input {
+  width: 64px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  border-radius: 4px;
+  font: inherit;
+  text-align: center;
+}
+/* Big tempo +/- buttons. ~3x the prog +/- so the tempo is easy to bump
+   while playing (user ask). */
+.bpm-btn {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+.bpm-btn:hover  { background: #2a2e38; }
+.bpm-btn:active { background: var(--accent-dim); color: var(--accent); }
 
 .midi-ch {
   display: inline-flex;
@@ -91,17 +121,6 @@ h1 {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11px;
   min-width: 40px;
-}
-
-.bpm input {
-  width: 64px;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--border);
-  padding: 5px 8px;
-  border-radius: 4px;
-  font: inherit;
-  text-align: center;
 }
 
 .prog {
@@ -371,7 +390,10 @@ main {
   min-height: 24px;
 }
 .rec-btn:hover:not(:disabled) { background: #2a2e38; color: var(--text); }
-.rec-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+/* No "not-allowed" cursor: the dim colour already says it's inactive, and
+   the browser's slashed-circle cursor read as a red "cross out" during
+   testing. Plain default cursor is cleaner. */
+.rec-btn:disabled { opacity: 0.35; cursor: default; }
 .rec-start { color: #ffb3b4; }
 .rec-start.active {
   background: #4d1f21;
@@ -389,12 +411,24 @@ main {
   50% { box-shadow: 0 0 2px rgba(192, 88, 90, 0.3); }
 }
 .rec-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11px;
   color: var(--muted);
   letter-spacing: 1px;
   min-width: 42px;
 }
+.rec-status .rec-file {
+  color: var(--text);
+  font-weight: 700;
+  word-break: break-all;
+  max-width: 320px;
+}
+.rec-status .rec-dir { color: var(--muted); font-weight: 400; opacity: 0.8; font-size: 10px; }
+.rec-status .rec-time { font-weight: 700; letter-spacing: 2px; }
 .rec-status.active { color: var(--bad); }
 .rec-status.paused { color: var(--accent); }
 
@@ -482,14 +516,14 @@ main {
   stroke-opacity: 0.95;
 }
 .vizNote.focused {
-  fill: var(--focus);
+  fill: var(--good);
   fill-opacity: 0.55;
-  stroke: var(--focus);
+  stroke: var(--good);
   stroke-opacity: 1;
 }
 #vizCursor {
-  fill: rgba(134, 225, 255, 0.07);
-  stroke: var(--focus);
+  fill: rgba(88, 192, 138, 0.08);
+  stroke: var(--good);
   stroke-width: 0.35;
   stroke-dasharray: 1,0.6;
 }
@@ -525,28 +559,36 @@ main {
   border-color: var(--on-border);
 }
 
+/* User cursor (the focused cell) carries the big halo — this is the one
+   the human is touching, so it gets the attention-grabbing look that the
+   playhead used to have. Sea-green matches the "connected to server" dot
+   so the eye reads them as the same "I'm here" affordance. */
 .cell:focus {
   outline: none;
   background: #22262f;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(134, 225, 255, 0.55);
+  border-color: var(--good);
+  box-shadow: 0 0 0 2px var(--good), 0 0 16px rgba(88, 192, 138, 0.45);
 }
 .cell.on:focus {
   background: var(--on-bright);
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(134, 225, 255, 0.55);
+  border-color: var(--good);
+  box-shadow: 0 0 0 2px var(--good), 0 0 16px rgba(88, 192, 138, 0.45);
 }
 
+/* Playhead is now a tight inner ring instead of a halo so a fast tempo
+   doesn't swamp the user cursor visually. */
 .cell.playing {
-  box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(230, 160, 67, 0.3);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .cell.on.playing { background: #406a85; }
 
+/* When the user cursor sits on the playing cell, keep the green halo
+   and overlay the thin orange ring inside — both signals legible. */
 .cell.playing:focus {
   box-shadow:
-    0 0 0 2px var(--accent),
-    0 0 12px rgba(230, 160, 67, 0.3),
-    inset 0 0 0 2px var(--focus);
+    0 0 0 2px var(--good),
+    0 0 16px rgba(88, 192, 138, 0.45),
+    inset 0 0 0 2px var(--accent);
 }
 
 .cell .note {
@@ -960,9 +1002,10 @@ body.phone.drag-mode .cell::after {
 .drag-bar {
   display: none;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-left: 8px;
-  padding: 2px 8px;
+  margin-left: 0;
+  padding: 4px 8px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -971,26 +1014,58 @@ body.phone.drag-mode .cell::after {
   color: var(--muted);
 }
 body.phone .drag-bar { display: inline-flex; }
-.drag-bar .drag-toggle {
-  background: transparent;
-  color: var(--muted);
+.drag-axis {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.drag-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  background: var(--panel-2);
   border: 1px solid var(--border);
   border-radius: 3px;
-  padding: 3px 8px;
   cursor: pointer;
   font: inherit;
+  font-size: 11px;
   letter-spacing: 1px;
+  color: var(--muted);
+  user-select: none;
+  min-width: 34px;
 }
-.drag-bar .drag-toggle.active {
+.drag-pill input { position: absolute; opacity: 0; pointer-events: none; }
+.drag-pill:has(input:checked) {
   background: var(--accent-dim);
   color: var(--accent);
   border-color: var(--accent);
 }
-.drag-bar .drag-mode-pick {
-  background: var(--panel-2);
+/* Floating value HUD that appears top-right while the user drags a cell.
+   Shows the full current attribute set so the reader can see the live
+   value without having to glance down at the sel-info bar. */
+.drag-hud {
+  display: none;
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  padding: 10px 14px;
+  background: rgba(14, 15, 18, 0.92);
+  border: 1px solid var(--good);
+  border-radius: 6px;
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 2px 4px;
-  font: inherit;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 15px;
+  letter-spacing: 1px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(88, 192, 138, 0.3);
+  z-index: 50;
+  pointer-events: none;
+  text-align: right;
+  min-width: 110px;
 }
+.drag-hud:not([hidden]) { display: block; }
+.drag-hud .hud-step { font-size: 10px; color: var(--muted); letter-spacing: 2px; margin-bottom: 4px; }
+.drag-hud .hud-main { font-size: 22px; font-weight: 700; color: var(--good); }
+.drag-hud .hud-sub  { font-size: 11px; color: var(--muted); margin-top: 4px; letter-spacing: 1px; }
+.drag-hud .hud-hi   { color: var(--accent); }

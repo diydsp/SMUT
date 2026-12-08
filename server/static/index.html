@@ -6,7 +6,7 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261207d">
+  <link rel="stylesheet" href="style.css?v=20261208a">
 </head>
 <body>
   <header>
@@ -28,7 +28,12 @@
           <!-- populated by JS -->
         </select>
       </label>
-      <label class="bpm"><span class="k">BPM</span> <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
+      <label class="bpm" title="Tempo in beats per minute (20&ndash;300)">
+        <span class="k">BPM</span>
+        <button id="bpmDown" class="bpm-btn" aria-label="BPM down">&minus;</button>
+        <input id="bpm" type="number" min="20" max="300" value="120" step="1">
+        <button id="bpmUp"   class="bpm-btn" aria-label="BPM up">+</button>
+      </label>
       <span class="conn-wrap">
         <span class="dot" id="dot"></span>
         <span id="conn">connecting&hellip;</span>
@@ -52,14 +57,23 @@
             <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
             <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
             <span id="transportState" class="transport-state">&mdash;</span>
-            <span class="drag-bar phone-only" aria-label="drag-edit mode">
-              <button id="dragToggle" class="drag-toggle" title="Toggle drag-edit mode">DRAG</button>
-              <select id="dragMode" class="drag-mode-pick" title="What Y-drag changes (X drag is always microtiming)">
-                <option value="note">Y=pitch</option>
-                <option value="velocity">Y=velocity</option>
-                <option value="on_time">Y=length</option>
-              </select>
+            <span class="drag-bar phone-only" aria-label="drag editor">
+              <span class="drag-axis" title="What a horizontal drag changes">
+                <span class="k">X</span>
+                <label class="drag-pill"><input type="radio" name="dragX" value="pos" checked><span>pos</span></label>
+                <label class="drag-pill"><input type="radio" name="dragX" value="note"><span>note</span></label>
+                <label class="drag-pill"><input type="radio" name="dragX" value="vel"><span>vel</span></label>
+                <label class="drag-pill"><input type="radio" name="dragX" value="len"><span>len</span></label>
+              </span>
+              <span class="drag-axis" title="What a vertical drag changes">
+                <span class="k">Y</span>
+                <label class="drag-pill"><input type="radio" name="dragY" value="note" checked><span>note</span></label>
+                <label class="drag-pill"><input type="radio" name="dragY" value="vel"><span>vel</span></label>
+                <label class="drag-pill"><input type="radio" name="dragY" value="len"><span>len</span></label>
+                <label class="drag-pill"><input type="radio" name="dragY" value="pos"><span>pos</span></label>
+              </span>
             </span>
+            <div id="dragHud" class="drag-hud phone-only" aria-live="polite" hidden></div>
           </div>
 
           <div class="stream-bar" aria-label="listen &amp; record">
@@ -67,9 +81,9 @@
             <span id="listenStatus" class="listen-status" aria-live="polite"></span>
             <span class="stream-bar-gap" aria-hidden="true"></span>
             <div class="recorder" title="Tape recorder: dumps the server-side encoded stream to recordings/smut-TIMESTAMP.{mp3,ogg}">
-              <button id="recStart" class="rec-btn rec-start" aria-label="record">&#9679;&nbsp;REC</button>
-              <button id="recPause" class="rec-btn rec-pause" aria-label="pause recording" disabled>&#10073;&#10073;</button>
-              <button id="recStop"  class="rec-btn rec-stop"  aria-label="stop recording"  disabled>&#9632;</button>
+              <button id="recStart" class="rec-btn rec-start" aria-label="record">&#9679;&nbsp;Record stream</button>
+              <button id="recPause" class="rec-btn rec-pause" aria-label="pause recording" disabled>Pause</button>
+              <button id="recStop"  class="rec-btn rec-stop"  aria-label="stop recording"  disabled>Stop</button>
               <span id="recStatus" class="rec-status" aria-live="polite"></span>
             </div>
           </div>
@@ -99,7 +113,8 @@
         <kbd>shift</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: length &middot;
         <kbd>ctrl</kbd>+<kbd>&larr;</kbd><kbd>&rarr;</kbd>: timing &middot;
         <kbd>&larr;</kbd><kbd>&rarr;</kbd>: move &middot;
-        <kbd>PgUp</kbd><kbd>PgDn</kbd>: octave
+        <kbd>PgUp</kbd><kbd>PgDn</kbd>: octave &middot;
+        <kbd>,</kbd><kbd>.</kbd>: rotate pattern (<kbd>shift</kbd> = 4 steps)
       </div>
     </section>
 
@@ -238,6 +253,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261207d"></script>
+  <script src="app.js?v=20261208a"></script>
 </body>
 </html>

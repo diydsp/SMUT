@@ -41,6 +41,19 @@ class SongState:
                 "steps": [s.to_dict() for s in self.steps],
             }
 
+    def rotate(self, delta: int) -> None:
+        """Rotate the pattern by `delta` steps (wrap-around). Positive =
+        shift right. Preserves every per-step attribute; handy for trying
+        the same motif starting on a different beat."""
+        with self.lock:
+            n = self.NUM_STEPS
+            if n == 0:
+                return
+            d = int(delta) % n
+            if d == 0:
+                return
+            self.steps = self.steps[-d:] + self.steps[:-d]
+
     def load_from_dict(self, data: dict) -> None:
         """Apply a previously saved dict, clamping each field. Unknown keys ignored."""
         with self.lock:

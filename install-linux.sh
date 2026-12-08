@@ -11,7 +11,9 @@ say() { printf '[smut-install] %s\n' "$*"; }
 # python3 + venv for the server, pip for installing requirements,
 # fluidsynth + a General MIDI soundfont so the MIDI the server emits becomes
 # audible, and alsa-utils for `aconnect` to wire the virtual port.
-NEED_APT=(python3 python3-pip python3-venv fluidsynth timgm6mb-soundfont alsa-utils)
+# libopus0 is the native Opus codec for the opus_source.py path. Without it
+# the server stays on MP3 and the Opus/FEC/DTX switches are greyed in the UI.
+NEED_APT=(python3 python3-pip python3-venv fluidsynth timgm6mb-soundfont alsa-utils libopus0 libsndfile1)
 MISSING=()
 for p in "${NEED_APT[@]}"; do
   dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p")
