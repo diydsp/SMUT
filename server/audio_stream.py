@@ -57,9 +57,15 @@ except Exception:
     HAVE_PAW = False
 
 from server.fluid_source import FluidSource
+from server.opus_source import (
+    HAVE_OPUS, _OPUS_ERR, OpusEncoder, OggOpusMuxer,
+)
 
 ALLOWED_BITRATES = (64, 96, 128, 160, 192, 256, 320)
 CAPTURE_MODES = ("off", "loopback", "input")
+# Codec choice. "mp3" is the lameenc path (default, broadest support).
+# "opus" switches to libopus + Ogg Opus muxing, enables FEC/DTX controls.
+ALLOWED_CODECS = ("mp3", "opus")
 # Audio block size in frames — the mixer processes this many at a time.
 # Smaller = lower latency but more encoder/callback overhead. Must be a
 # power of two in practice because WASAPI/sounddevice prefer them.
@@ -97,6 +103,16 @@ class AudioStreamer:
         self.block_size: int = self.DEFAULT_BLOCK_SIZE
         self.source_desc: str = ""
         self.sample_rate: int = self.DEFAULT_SR
+        # Codec state. The lameenc pipeline is always primed; Opus is only
+        # primed when selected (libopus is an optional native dep).
+        self.codec: str = "mp3"
+        self.opus_fec: bool = False
+        self.opus_dtx: bool = False
+        self.opus_error: Optional[str] = None if HAVE_OPUS else _OPUS_ERR
+        self._opus_enc: Optional[OpusEncoder] = None
+        self._opus_mux: Optional[OggOpusMuxer] = None
+        # Cached Ogg header bytes for new subscribers to kick-start playback.
+        self._opus_header_cache: bytes = b""
 
         # Capture mode is the user-selected source for channel A.
         # "loopback" is the default on Windows (captures speaker output,
@@ -244,20 +260,83 @@ class AudioStreamer:
         if kbps == self.bitrate_kbps:
             return kbps
         self.bitrate_kbps = kbps
-        if not HAVE_LAME:
-            return kbps
         with self._enc_lock:
-            old = self._encoder
-            if old is not None:
+            if HAVE_LAME and self._encoder is not None:
                 try:
-                    tail = old.flush()
-                    if tail:
+                    tail = self._encoder.flush()
+                    if tail and self.codec == "mp3":
                         self._broadcast(bytes(tail))
                 except Exception:
                     pass
-            self._encoder = self._make_encoder(self.sample_rate)
+                self._encoder = self._make_encoder(self.sample_rate)
+            if self._opus_enc is not None:
+                try:
+                    self._opus_enc.set_bitrate(kbps)
+                except Exception as e:
+                    print(f"[stream] opus bitrate err: {e}")
         print(f"[stream] bitrate -> {kbps} kbps")
         return kbps
+
+    # ---- opus codec ----
+
+    def set_codec(self, codec: str) -> str:
+        codec = str(codec).lower()
+        if codec not in ALLOWED_CODECS:
+            raise ValueError(f"unknown codec {codec!r}")
+        if codec == "opus" and not HAVE_OPUS:
+            print(f"[stream] opus refused: {_OPUS_ERR}")
+            self.opus_error = _OPUS_ERR
+            return self.codec
+        if codec == self.codec:
+            return codec
+        with self._enc_lock:
+            self.codec = codec
+            # Tear down the Opus side if we're leaving it; keep MP3 encoder
+            # always primed so a switch back is instant.
+            if codec == "mp3":
+                self._opus_enc = None
+                self._opus_mux = None
+                self._opus_header_cache = b""
+            else:
+                try:
+                    self._opus_enc = OpusEncoder(
+                        self.sample_rate, self.CHANNELS, self.bitrate_kbps,
+                        fec=self.opus_fec, dtx=self.opus_dtx,
+                    )
+                    self._opus_mux = OggOpusMuxer(channels=self.CHANNELS)
+                    self._opus_header_cache = self._opus_mux.header_pages()
+                    self.opus_error = None
+                except Exception as e:
+                    self.opus_error = str(e)
+                    self.codec = "mp3"
+                    self._opus_enc = None
+                    self._opus_mux = None
+                    print(f"[stream] opus init failed: {e}")
+                    return self.codec
+        print(f"[stream] codec -> {self.codec}")
+        return self.codec
+
+    def set_opus_fec(self, enabled: bool) -> bool:
+        self.opus_fec = bool(enabled)
+        with self._enc_lock:
+            if self._opus_enc is not None:
+                try:
+                    self._opus_enc.set_fec(self.opus_fec)
+                except Exception as e:
+                    print(f"[stream] opus fec err: {e}")
+        print(f"[stream] opus_fec -> {self.opus_fec}")
+        return self.opus_fec
+
+    def set_opus_dtx(self, enabled: bool) -> bool:
+        self.opus_dtx = bool(enabled)
+        with self._enc_lock:
+            if self._opus_enc is not None:
+                try:
+                    self._opus_enc.set_dtx(self.opus_dtx)
+                except Exception as e:
+                    print(f"[stream] opus dtx err: {e}")
+        print(f"[stream] opus_dtx -> {self.opus_dtx}")
+        return self.opus_dtx
 
     # ---- channel controls ----
 
@@ -456,8 +535,28 @@ class AudioStreamer:
             mixed = captured * np.float32(g_cap) + synth_block * np.float32(g_syn)
 
         np.clip(mixed, -1.0, 1.0, out=mixed)
-        pcm16 = (mixed * 32767.0).astype(np.int16)
 
+        if self.codec == "opus":
+            # Opus path: encoder yields a list of (opus_packet, frame_samples)
+            # tuples. Each tuple becomes one Ogg page.
+            packets = []
+            with self._enc_lock:
+                if self._opus_enc is None or self._opus_mux is None:
+                    return
+                try:
+                    packets = self._opus_enc.encode(mixed)
+                except Exception as e:
+                    print(f"[stream] opus encode err: {e}")
+                    return
+                out = bytearray()
+                for pkt, samples_48k in packets:
+                    out += self._opus_mux.wrap_packet(pkt, samples_48k)
+            if out:
+                self._broadcast(bytes(out))
+            return
+
+        # MP3 path.
+        pcm16 = (mixed * 32767.0).astype(np.int16)
         with self._enc_lock:
             enc = self._encoder
             if enc is None:
@@ -496,6 +595,13 @@ class AudioStreamer:
 
     def subscribe(self) -> asyncio.Queue:
         q = asyncio.Queue(maxsize=200)
+        # Opus listeners need the OpusHead + OpusTags pages first so the
+        # browser can initialize the codec; MP3 is self-synchronizing.
+        if self.codec == "opus" and self._opus_header_cache:
+            try:
+                q.put_nowait(self._opus_header_cache)
+            except Exception:
+                pass
         self.subscribers.add(q)
         return q
 
@@ -512,7 +618,12 @@ class AudioStreamer:
             "block_size": self.block_size,
             "allowed_block_sizes": list(ALLOWED_BLOCK_SIZES),
             "enc_quality": self.enc_quality,
-            "codec": "mp3",
+            "codec": self.codec,
+            "allowed_codecs": list(ALLOWED_CODECS),
+            "opus_available": bool(HAVE_OPUS),
+            "opus_error": self.opus_error,
+            "opus_fec": self.opus_fec,
+            "opus_dtx": self.opus_dtx,
             "sample_rate": self.sample_rate,
             "source": self.source_desc,
             "error": self.error,

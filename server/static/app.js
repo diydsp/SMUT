@@ -1,3 +1,31 @@
+// ---------- startup diagnostics ----------
+// On old browsers (Firefox 88 on Ubuntu 16, Safari <14 on iOS) the console is
+// the only place an error surfaces — the UI either loads or doesn't. Print a
+// compact "I'm here" banner so the user can tell the script reached this
+// point, and so they can paste the line back if the page doesn't come up.
+(function diagnosticsBanner() {
+  try {
+    const feats = {
+      WebSocket: typeof WebSocket !== 'undefined',
+      requestAnimationFrame: typeof requestAnimationFrame !== 'undefined',
+      Audio: typeof Audio !== 'undefined',
+      localStorage: (function () { try { return !!window.localStorage; } catch { return false; } })(),
+      touch: ('ontouchstart' in window) || (navigator.maxTouchPoints > 0),
+      pointerEvents: typeof PointerEvent !== 'undefined',
+      CSSvars: window.CSS && CSS.supports && CSS.supports('(--a: 0)'),
+    };
+    const ua = (navigator.userAgent || '').slice(0, 120);
+    console.log('[SMUT] app.js loaded. ua=' + ua);
+    console.log('[SMUT] features:', feats);
+    // Explicit red flags so an old browser can tell the user what's missing.
+    if (!feats.WebSocket)        console.warn('[SMUT] WebSocket missing — no transport.');
+    if (!feats.CSSvars)          console.warn('[SMUT] CSS variables missing — colors will look wrong.');
+    if (!feats.requestAnimationFrame) console.warn('[SMUT] rAF missing — animation will be choppy.');
+  } catch (e) {
+    try { console.log('[SMUT] banner failed:', e); } catch {}
+  }
+})();
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 function noteName(n) {
@@ -69,6 +97,17 @@ const usbMidiChannelEl = document.getElementById('usbMidiChannel');
 const usbMidiHintEl    = document.getElementById('usbMidiHint');
 const blockSizeEl      = document.getElementById('blockSize');
 const encQualityEl     = document.getElementById('encQuality');
+const codecEl          = document.getElementById('codec');
+const codecCellEl      = document.getElementById('codecCell');
+const codecHintEl      = document.getElementById('codecHint');
+const opusFecEl        = document.getElementById('opusFec');
+const opusFecLabelEl   = document.getElementById('opusFecLabel');
+const fecCellEl        = document.getElementById('fecCell');
+const opusDtxEl        = document.getElementById('opusDtx');
+const opusDtxLabelEl   = document.getElementById('opusDtxLabel');
+const dtxCellEl        = document.getElementById('dtxCell');
+const dragToggleEl     = document.getElementById('dragToggle');
+const dragModeEl       = document.getElementById('dragMode');
 
 // --- tabs (song / audio) ---
 const tabButtons = document.querySelectorAll('.tab-btn');
@@ -96,6 +135,45 @@ try {
   if (saved && tabPanels[saved]) selectTab(saved);
 } catch {}
 
+// --- phone detection ---
+// We call something a "phone" when it's touch-capable AND the viewport is
+// narrow enough that the keyboard-first editor doesn't make sense. The body
+// class lights up the drag bar and hides the kbd hint.
+const _hasTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+function recomputePhone() {
+  const narrow = window.matchMedia('(max-width: 640px)').matches;
+  const phone = _hasTouch && narrow;
+  document.body.classList.toggle('phone', phone);
+  return phone;
+}
+let IS_PHONE = recomputePhone();
+window.addEventListener('resize', () => { IS_PHONE = recomputePhone(); });
+console.log('[SMUT] phone mode:', IS_PHONE, 'touch=' + _hasTouch);
+
+// --- drag-edit state ---
+// Toggle enters a mode where touching a cell + dragging edits its parameters
+// instead of moving focus. X drag is always microtiming; Y drag edits what
+// the mode picker shows (pitch / velocity / length).
+let dragMode = false;
+let dragModePick = 'note';
+try {
+  const savedDM = localStorage.getItem('smut.dragModePick');
+  if (savedDM) dragModePick = savedDM;
+} catch {}
+function setDragMode(on) {
+  dragMode = !!on;
+  dragToggleEl.classList.toggle('active', dragMode);
+  document.body.classList.toggle('drag-mode', dragMode);
+}
+if (dragToggleEl) dragToggleEl.addEventListener('click', () => setDragMode(!dragMode));
+if (dragModeEl) {
+  dragModeEl.value = dragModePick;
+  dragModeEl.addEventListener('change', () => {
+    dragModePick = dragModeEl.value;
+    try { localStorage.setItem('smut.dragModePick', dragModePick); } catch {}
+  });
+}
+
 let ws = null;
 let state = null;
 let transport = { playing: true, step: 0 };
@@ -121,8 +199,64 @@ function buildCells(count) {
       cell._wasFocused = (document.activeElement === cell);
     });
     cell.addEventListener('click', () => {
+      // In drag mode, a click without a measurable drag is a toggle too.
       if (cell._wasFocused) send({ type: 'toggle', step: i });
     });
+
+    // --- pointer drag-edit (phone) ---
+    // In drag mode: pointerdown focuses the cell as "selected", and
+    // horizontal/vertical motion past a threshold nudges parameters.
+    // Nothing is sent on a tap-without-move except the normal click→toggle
+    // the mousedown/click handlers above already produce.
+    let drag = null; // {startX, startY, lastDx, lastDy, step}
+    cell.addEventListener('pointerdown', (e) => {
+      if (!dragMode) return;
+      // Only intercept touch/pen; mouse keeps click-to-toggle.
+      if (e.pointerType === 'mouse') return;
+      drag = { startX: e.clientX, startY: e.clientY, lastDx: 0, lastDy: 0, step: i };
+      cell.classList.add('dragging');
+      try { cell.setPointerCapture(e.pointerId); } catch {}
+      cell.focus();
+      e.preventDefault();
+    });
+    cell.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      // Horizontal: one microtiming step per 12 CSS px.
+      const nx = Math.trunc(dx / 12);
+      const pdx = nx - Math.trunc(drag.lastDx / 12);
+      if (nx !== Math.trunc(drag.lastDx / 12)) {
+        send({ type: 'nudge_microtiming', step: drag.step, delta: pdx });
+      }
+      drag.lastDx = dx;
+      // Vertical: one unit per ~14 CSS px, inverted (up = +).
+      const stepPx = dragModePick === 'on_time' ? 24 : 14;
+      const ny = -Math.trunc(dy / stepPx);
+      const pdy = ny - (-Math.trunc(drag.lastDy / stepPx));
+      if (ny !== -Math.trunc(drag.lastDy / stepPx)) {
+        if (dragModePick === 'note') {
+          send({ type: 'nudge_note', step: drag.step, delta: pdy });
+        } else if (dragModePick === 'velocity') {
+          send({ type: 'nudge_velocity', step: drag.step, delta: pdy });
+        } else if (dragModePick === 'on_time') {
+          send({ type: 'nudge_on_time', step: drag.step, delta: pdy * 0.1 });
+        }
+      }
+      drag.lastDy = dy;
+    });
+    const endDrag = (e) => {
+      if (!drag) return;
+      // If the pointer barely moved, treat it as a toggle too — so a tap
+      // in drag mode still turns the step on/off. Threshold 6 px.
+      const moved = Math.abs(drag.lastDx) > 6 || Math.abs(drag.lastDy) > 6;
+      if (!moved) send({ type: 'toggle', step: drag.step });
+      drag = null;
+      cell.classList.remove('dragging');
+      try { cell.releasePointerCapture(e.pointerId); } catch {}
+    };
+    cell.addEventListener('pointerup', endDrag);
+    cell.addEventListener('pointercancel', endDrag);
 
     cell.addEventListener('focus', updateFocus);
     cell.addEventListener('blur',  updateFocus);
@@ -248,14 +382,56 @@ function renderState() {
   updateSelInfo();
 }
 
+// --- predictive playhead ---
+// WebSocket tick arrivals jitter on slow machines (load average not CPU),
+// making the active-cell outline step unevenly. We decouple the visual
+// cadence from the WS rate: each real tick is a "sync point" — between
+// ticks, a rAF loop advances the playhead on the client-side clock derived
+// from BPM. The server is still authoritative; mismatches snap on arrival.
+let lastTickClient = 0;     // performance.now() at the last real tick
+let lastTickStep = -1;      // step number from the last real tick
+let predictedStep = -1;     // what we're currently showing
+function stepPeriodMs() {
+  const bpm = (state && state.bpm) ? state.bpm : (transport && transport.bpm) ? transport.bpm : 120;
+  return 60000 / bpm / 4;
+}
+function nSteps() {
+  return cells.length || 16;
+}
+
 function updatePlayhead(step) {
-  if (playingStep !== step) {
-    if (playingStep >= 0 && cells[playingStep]) cells[playingStep].classList.remove('playing');
+  if (predictedStep !== step) {
+    if (predictedStep >= 0 && cells[predictedStep]) cells[predictedStep].classList.remove('playing');
+    predictedStep = step;
     playingStep = step;
     if (cells[step]) cells[step].classList.add('playing');
   }
   setVizPlayhead(step);
 }
+
+// Real tick from server: record it and show it. The rAF loop below will
+// auto-advance from here if the next tick is late.
+function onServerTick(step) {
+  lastTickClient = performance.now();
+  lastTickStep = step;
+  updatePlayhead(step);
+}
+
+function playheadRaf() {
+  if (transport && transport.playing && lastTickStep >= 0) {
+    const elapsed = performance.now() - lastTickClient;
+    const period = stepPeriodMs();
+    // How many whole step-periods have passed since the last server tick?
+    const advance = Math.floor(elapsed / period);
+    const n = nSteps();
+    if (advance > 0 && n > 0) {
+      const want = (lastTickStep + advance) % n;
+      if (want !== predictedStep) updatePlayhead(want);
+    }
+  }
+  requestAnimationFrame(playheadRaf);
+}
+if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(playheadRaf);
 
 function updateSelInfo() {
   if (!state || focusedStep < 0) {
@@ -267,13 +443,29 @@ function updateSelInfo() {
   if (!s) { selInfoEl.classList.add('empty'); selInfoEl.textContent = ' '; return; }
   const mt = s.microtiming >= 0 ? '+' + s.microtiming : String(s.microtiming);
   selInfoEl.classList.remove('empty');
-  selInfoEl.textContent =
-    `step ${String(focusedStep+1).padStart(2,'0')}   ` +
-    `${s.enabled ? 'ON ' : 'off'}   ` +
-    `note ${noteName(s.note)}   ` +
-    `vel ${s.velocity}   ` +
-    `on-time ${Number(s.on_time).toFixed(1)}   ` +
-    `μ ${mt}`;
+  // Rebuild as pair spans joined by middots. Each pair stays together so a
+  // narrow viewport wraps between pairs instead of mid-token.
+  const pairs = [
+    `step ${String(focusedStep+1).padStart(2,'0')}`,
+    s.enabled ? 'ON' : 'off',
+    `note ${noteName(s.note)}`,
+    `vel ${s.velocity}`,
+    `on-time ${Number(s.on_time).toFixed(1)}`,
+    `μ ${mt}`,
+  ];
+  selInfoEl.innerHTML = '';
+  pairs.forEach((text, idx) => {
+    if (idx > 0) {
+      const sep = document.createElement('span');
+      sep.className = 'sep';
+      sep.textContent = '·';
+      selInfoEl.appendChild(sep);
+    }
+    const span = document.createElement('span');
+    span.className = 'pair';
+    span.textContent = text;
+    selInfoEl.appendChild(span);
+  });
 }
 
 function applyTransport(t) {
@@ -312,7 +504,7 @@ function connect() {
       if (msg.routing) applyRouting(msg.routing);
       renderState();
     } else if (msg.type === 'tick') {
-      updatePlayhead(msg.step);
+      onServerTick(msg.step);
     } else if (msg.type === 'transport') {
       applyTransport({ playing: msg.playing, step: msg.step });
     } else if (msg.type === 'audio') {
@@ -410,6 +602,36 @@ function applyAudio(a) {
   }
   if (a.enc_quality != null && !encQualityEl.matches(':focus')) {
     encQualityEl.value = String(a.enc_quality);
+  }
+  // Codec picker: lock to MP3 if the server says Opus isn't available.
+  const opusOK = !!a.opus_available;
+  if (codecEl) {
+    const opusOpt = codecEl.querySelector('option[value="opus"]');
+    if (opusOpt) {
+      opusOpt.disabled = !opusOK;
+      opusOpt.textContent = opusOK ? 'Opus' : 'Opus (no libopus)';
+    }
+    if (a.codec && !codecEl.matches(':focus')) {
+      codecEl.value = a.codec;
+    }
+    const isOpus = codecEl.value === 'opus';
+    fecCellEl.classList.toggle('disabled', !isOpus);
+    dtxCellEl.classList.toggle('disabled', !isOpus);
+    opusFecEl.disabled = !isOpus;
+    opusDtxEl.disabled = !isOpus;
+    if (codecHintEl) {
+      codecHintEl.title = opusOK
+        ? 'Opus available. Switching codec resets the audio stream.'
+        : (a.opus_error || 'Opus unavailable — drop libopus-0.dll into libs/.');
+    }
+  }
+  if (a.opus_fec != null) {
+    opusFecEl.checked = !!a.opus_fec;
+    if (opusFecLabelEl) opusFecLabelEl.textContent = a.opus_fec ? 'on' : 'off';
+  }
+  if (a.opus_dtx != null) {
+    opusDtxEl.checked = !!a.opus_dtx;
+    if (opusDtxLabelEl) opusDtxLabelEl.textContent = a.opus_dtx ? 'on' : 'off';
   }
 }
 
@@ -600,6 +822,26 @@ encQualityEl.addEventListener('change', () => {
   const q = parseInt(encQualityEl.value, 10);
   if (!isNaN(q)) send({ type: 'enc_quality', q });
 });
+if (codecEl) {
+  codecEl.addEventListener('change', () => {
+    // Switching codecs restarts the stream — stop the listen element first
+    // so the browser doesn't try to decode the tail of the old format.
+    stopListening();
+    send({ type: 'codec', codec: codecEl.value });
+  });
+}
+if (opusFecEl) {
+  opusFecEl.addEventListener('change', () => {
+    if (opusFecLabelEl) opusFecLabelEl.textContent = opusFecEl.checked ? 'on' : 'off';
+    send({ type: 'opus_fec', enabled: opusFecEl.checked });
+  });
+}
+if (opusDtxEl) {
+  opusDtxEl.addEventListener('change', () => {
+    if (opusDtxLabelEl) opusDtxLabelEl.textContent = opusDtxEl.checked ? 'on' : 'off';
+    send({ type: 'opus_dtx', enabled: opusDtxEl.checked });
+  });
+}
 
 // Inspiration image: refreshed once per minute from picsum.photos.
 // Old Firefox (Ubuntu 16-era) throws unhandled errors when it tries to

@@ -356,11 +356,16 @@ main {
 .vizBeat { stroke: var(--accent-dim); stroke-width: 0.4; }
 .vizNote {
   fill: var(--on-border);
-  opacity: 0.85;
+  fill-opacity: 0.55;
+  stroke: var(--on-border);
+  stroke-width: 0.25;
+  stroke-opacity: 0.95;
 }
 .vizNote.focused {
   fill: var(--focus);
-  opacity: 1;
+  fill-opacity: 0.55;
+  stroke: var(--focus);
+  stroke-opacity: 1;
 }
 #vizCursor {
   fill: rgba(134, 225, 255, 0.07);
@@ -690,7 +695,11 @@ main {
   border-bottom: 1px solid var(--border);
   min-height: 1.4em;
   letter-spacing: 1px;
+  white-space: normal;
+  word-spacing: 2px;
 }
+.sel-info .sep { color: var(--muted); opacity: 0.6; margin: 0 2px; }
+.sel-info .pair { white-space: nowrap; }
 .sel-info.empty { color: var(--muted); }
 
 footer {
@@ -717,4 +726,62 @@ kbd {
   #viz { height: 48px; }
   #inspiration { width: 100%; }
   #inspiration img { width: 200px; }
+}
+
+/* -------- phone-mode drag editor --------
+   On touch devices we hide the keyboard-oriented hint and show a drag-mode
+   bar: tap to toggle, long-press and drag to edit the step. X drag is
+   always microtiming; Y drag edits whichever param the mode picker shows. */
+.phone-only { display: none; }
+body.phone .phone-only { display: inline-flex; }
+body.phone .song-hint { display: none; }
+body.phone .cell { -webkit-user-select: none; user-select: none; touch-action: none; }
+body.phone .cell.dragging {
+  outline: 2px dashed var(--focus);
+  outline-offset: -1px;
+}
+body.phone.drag-mode .cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(134, 225, 255, 0.35);
+  pointer-events: none;
+}
+.drag-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+  padding: 2px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+body.phone .drag-bar { display: inline-flex; }
+.drag-bar .drag-toggle {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 8px;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: 1px;
+}
+.drag-bar .drag-toggle.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.drag-bar .drag-mode-pick {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
 }

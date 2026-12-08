@@ -137,6 +137,9 @@ def _collect_state() -> dict:
             "capture_mode": a.get("capture_mode"),
             "block_size": a.get("block_size"),
             "enc_quality": a.get("enc_quality"),
+            "codec": a.get("codec"),
+            "opus_fec": a.get("opus_fec"),
+            "opus_dtx": a.get("opus_dtx"),
             "channels": {
                 "capture": {"gain": cap.get("gain"), "mute": cap.get("mute")},
                 "synth":   {"gain": syn.get("gain"), "mute": syn.get("mute")},
@@ -166,6 +169,14 @@ def _apply_audio_settings(a: dict):
             audio_streamer.block_size = a["block_size"]
         if isinstance(a.get("enc_quality"), int):
             audio_streamer.enc_quality = a["enc_quality"]
+        if isinstance(a.get("opus_fec"), bool):
+            audio_streamer.opus_fec = a["opus_fec"]
+        if isinstance(a.get("opus_dtx"), bool):
+            audio_streamer.opus_dtx = a["opus_dtx"]
+        # Codec restore is deferred until after start(): if libopus isn't
+        # there, we silently stay on mp3. _pending_codec carries the wish.
+        if isinstance(a.get("codec"), str):
+            audio_streamer._pending_codec = a["codec"]
         chans = a.get("channels") or {}
         for name in ("capture", "synth"):
             c = chans.get(name) or {}
@@ -257,6 +268,14 @@ async def lifespan(app: FastAPI):
     _load_state()
     midi_out.open()
     audio_streamer.start()  # starts fluid synth too (if sf2 + libfluidsynth present)
+    # Apply deferred codec from state.json (lazily, so libopus errors don't
+    # block the whole server from coming up).
+    pending_codec = getattr(audio_streamer, "_pending_codec", None)
+    if pending_codec and pending_codec != audio_streamer.codec:
+        try:
+            audio_streamer.set_codec(pending_codec)
+        except Exception as e:
+            print(f"[smut] couldn't restore codec {pending_codec!r}: {e}")
     # Restore the saved soundfont (fluid must be up by now) + USB MIDI routing.
     if STATE_PATH.exists():
         _apply_pending_soundfont_from_state(STATE_PATH)
@@ -390,6 +409,27 @@ def _handle_edit(msg: dict) -> bool:
             print(f"[smut] enc_quality err: {e}")
         broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
         return False
+    elif t == "codec":
+        try:
+            audio_streamer.set_codec(str(msg["codec"]))
+        except Exception as e:
+            print(f"[smut] codec err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
+    elif t == "opus_fec":
+        try:
+            audio_streamer.set_opus_fec(bool(msg.get("enabled", False)))
+        except Exception as e:
+            print(f"[smut] opus_fec err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
+    elif t == "opus_dtx":
+        try:
+            audio_streamer.set_opus_dtx(bool(msg.get("enabled", False)))
+        except Exception as e:
+            print(f"[smut] opus_dtx err: {e}")
+        broadcaster.send_all_threadsafe({"type": "audio", "audio": audio_streamer.status()})
+        return False
     elif t == "capture":
         try:
             audio_streamer.set_capture_mode(str(msg["mode"]))
@@ -478,7 +518,8 @@ async def audio_endpoint():
         finally:
             audio_streamer.unsubscribe(q)
 
-    return StreamingResponse(gen(), media_type="audio/mpeg", headers={
+    mime = "audio/ogg" if audio_streamer.codec == "opus" else "audio/mpeg"
+    return StreamingResponse(gen(), media_type=mime, headers={
         "Cache-Control": "no-cache, no-store",
         "Pragma": "no-cache",
     })

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SMUT</title>
-  <link rel="stylesheet" href="style.css?v=20261207">
+  <link rel="stylesheet" href="style.css?v=20261207b">
 </head>
 <body>
   <header>
@@ -44,6 +44,14 @@
             <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
             <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
             <span id="transportState" class="transport-state">&mdash;</span>
+            <span class="drag-bar phone-only" aria-label="drag-edit mode">
+              <button id="dragToggle" class="drag-toggle" title="Toggle drag-edit mode">DRAG</button>
+              <select id="dragMode" class="drag-mode-pick" title="What Y-drag changes (X drag is always microtiming)">
+                <option value="note">Y=pitch</option>
+                <option value="velocity">Y=velocity</option>
+                <option value="on_time">Y=length</option>
+              </select>
+            </span>
           </div>
           <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <g id="vizGrid"></g>
@@ -184,28 +192,28 @@
             </select>
             <span class="hint">&#9432;</span>
           </label>
-          <label class="lat-cell disabled" title="Codec is MP3 (via lameenc) for now. Opus with FEC/DTX is a next step — keeps this row's shape ready.">
+          <label class="lat-cell" id="codecCell" title="MP3 (via lameenc) or Opus (via libopus). Opus unlocks FEC/DTX and streams as Ogg Opus.">
             <span class="k">CODEC</span>
-            <select id="codec" disabled>
+            <select id="codec">
               <option value="mp3" selected>MP3</option>
-              <option value="opus" disabled>Opus (not yet)</option>
+              <option value="opus">Opus</option>
             </select>
-            <span class="hint">&#9432;</span>
+            <span class="hint" id="codecHint">&#9432;</span>
           </label>
-          <label class="lat-cell disabled" title="Opus Forward Error Correction — hides single-packet losses by burying a lower-quality copy in the next packet. Needs Opus encoder; wired for when we flip codecs.">
+          <label class="lat-cell disabled" id="fecCell" title="Opus Forward Error Correction — hides single-packet losses by burying a lower-quality copy in the next packet. Opus only.">
             <span class="k">FEC</span>
             <label class="switch mini">
               <input type="checkbox" id="opusFec" disabled>
               <span class="slider"></span>
-              <span class="switch-label">off</span>
+              <span class="switch-label" id="opusFecLabel">off</span>
             </label>
           </label>
-          <label class="lat-cell disabled" title="Opus Discontinuous Transmission — stops sending packets during silence and resumes seamlessly. Needs Opus encoder.">
+          <label class="lat-cell disabled" id="dtxCell" title="Opus Discontinuous Transmission — stops sending packets during silence and resumes seamlessly. Opus only.">
             <span class="k">DTX</span>
             <label class="switch mini">
               <input type="checkbox" id="opusDtx" disabled>
               <span class="slider"></span>
-              <span class="switch-label">off</span>
+              <span class="switch-label" id="opusDtxLabel">off</span>
             </label>
           </label>
         </div>
@@ -213,6 +221,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261207"></script>
+  <script src="app.js?v=20261207b"></script>
 </body>
 </html>
