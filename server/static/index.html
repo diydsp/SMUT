@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SMUT</title>
-  <link rel="stylesheet" href="style.css?v=20261207b">
+  <!-- HTML cache headers are no-store (set by the server). Static assets
+       carry a version query so a dumb cache can't pin an old file. -->
+  <link rel="stylesheet" href="style.css?v=20261207c">
 </head>
 <body>
   <header>
@@ -13,13 +15,19 @@
       <div class="sub">Simultaneous Multi&#8209;User Tracker</div>
     </div>
     <div class="controls">
-      <div class="prog" title="GM program">
-        <span class="k">PROG</span>
+      <div class="prog" title="General-MIDI program change sent to every sink (local + USB)">
+        <span class="k">MIDI PROGRAM CHANGE</span>
         <button id="progDown" aria-label="program down">&minus;</button>
         <span id="progNum">1</span>
         <span id="progName">&mdash;</span>
         <button id="progUp" aria-label="program up">+</button>
       </div>
+      <label class="midi-ch" title="USB MIDI channel (1&ndash;16) &mdash; what the USB MIDI port sends on. Local MIDI always goes to channel 1.">
+        <span class="k">MIDI CH</span>
+        <select id="usbMidiChannel">
+          <!-- populated by JS -->
+        </select>
+      </label>
       <label class="bpm"><span class="k">BPM</span> <input id="bpm" type="number" min="20" max="300" value="120" step="1"></label>
       <span class="conn-wrap">
         <span class="dot" id="dot"></span>
@@ -63,7 +71,9 @@
         </section>
         <aside id="inspiration">
           <div class="label">inspiration</div>
-          <img id="inspImg" alt="random image for musical inspiration">
+          <!-- <div> background-image instead of <img> avoids Firefox 88's
+               moz-page-thumb cross-origin error cascade. -->
+          <div id="inspImg" class="insp-bg" role="img" aria-label="random image for musical inspiration"></div>
         </aside>
       </div>
       <div id="selInfo" class="sel-info">&nbsp;</div>
@@ -82,26 +92,14 @@
     <section class="tab-panel hidden" id="tab-audio" role="tabpanel">
       <div class="audio-header">
         <button id="listenBtn" class="listen-btn" title="Listen to the stream" disabled>&#128264; listen</button>
-        <label class="bitrate" title="Stream bitrate">
-          <span class="k">BR</span>
-          <select id="bitrate" disabled>
-            <option value="64">64</option>
-            <option value="96">96</option>
-            <option value="128" selected>128</option>
-            <option value="160">160</option>
-            <option value="192">192</option>
-            <option value="256">256</option>
-            <option value="320">320</option>
-          </select>
-          <span class="k">kbps</span>
-        </label>
+        <span id="listenStatus" class="listen-status" aria-live="polite"></span>
       </div>
 
-      <div id="mixer" class="mixer" aria-label="mini-mixer">
-        <div class="mixer-title">MIXER</div>
+      <div id="mixer" class="mixer" aria-label="stream mixer">
+        <div class="mixer-title">STREAM MIXER</div>
         <div class="chan" data-channel="capture">
           <div class="chan-head">
-            <span class="chan-label">A &middot; capture</span>
+            <span class="chan-label">A &middot; audio capture</span>
             <span class="chan-desc" id="descCapture">&mdash;</span>
           </div>
           <div class="chan-row">
@@ -112,7 +110,7 @@
         </div>
         <div class="chan" data-channel="synth">
           <div class="chan-head">
-            <span class="chan-label">B &middot; synth</span>
+            <span class="chan-label">B &middot; server-side SW synth (MIDI)</span>
             <select id="soundfontSelect" class="chan-sf-select" title="SoundFont">
               <option value="">&mdash;</option>
             </select>
@@ -126,10 +124,11 @@
         </div>
       </div>
 
-      <div class="routing" aria-label="signal routing">
+      <div class="routing" aria-label="midi &amp; input routing">
+        <div class="routing-title">MIDI &amp; INPUT</div>
         <div class="routing-cell">
-          <span class="k">CAPTURE&nbsp;SRC</span>
-          <select id="captureMode" title="Source for channel A">
+          <span class="k">AUDIO&nbsp;INPUT&nbsp;SOURCE</span>
+          <select id="captureMode" title="What feeds channel A">
             <option value="loopback">loopback (speakers)</option>
             <option value="input">input (line-in / mic)</option>
             <option value="off">off (silent)</option>
@@ -137,7 +136,7 @@
           <span class="hint" id="captureHint" title="Loopback captures whatever the OS plays; listen on the same machine causes feedback.">&#9432;</span>
         </div>
         <div class="routing-cell">
-          <span class="k">LOCAL&nbsp;MIDI</span>
+          <span class="k">SEND&nbsp;NOTES&nbsp;TO&nbsp;LOCAL&nbsp;MIDI</span>
           <label class="switch">
             <input type="checkbox" id="midiLocal" checked>
             <span class="slider"></span>
@@ -146,7 +145,7 @@
           <span class="hint" title="Sends MIDI to the Microsoft GS Wavetable. Turn off to silence local playback (kills feedback when you're also listening here).">&#9432;</span>
         </div>
         <div class="routing-cell">
-          <span class="k">USB&nbsp;MIDI</span>
+          <span class="k">SEND&nbsp;NOTES&nbsp;TO&nbsp;USB&nbsp;MIDI</span>
           <label class="switch">
             <input type="checkbox" id="usbMidiEnabled">
             <span class="slider"></span>
@@ -155,18 +154,12 @@
           <select id="usbMidiPort" title="USB MIDI output port" disabled>
             <option value="">(no port)</option>
           </select>
-          <label class="usb-ch" title="MIDI channel (1&ndash;16)">
-            <span class="k">CH</span>
-            <select id="usbMidiChannel">
-              <!-- populated by JS -->
-            </select>
-          </label>
-          <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface.">&#9432;</span>
+          <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface. Channel picker is in the header.">&#9432;</span>
         </div>
       </div>
 
-      <div class="latency" aria-label="stream latency controls">
-        <div class="latency-title">STREAM TUNING</div>
+      <div class="latency" aria-label="stream tuning controls">
+        <div class="latency-title">STREAM TUNING &mdash; server-side encoder</div>
         <div class="latency-row">
           <label class="lat-cell" title="Audio block size. Smaller blocks = lower latency and more CPU.">
             <span class="k">BLOCK</span>
@@ -190,6 +183,20 @@
               <option value="7">7</option>
               <option value="9">9 (fast)</option>
             </select>
+            <span class="hint">&#9432;</span>
+          </label>
+          <label class="lat-cell" title="Server-side encoder bitrate. Higher = better quality, more bytes over the wire.">
+            <span class="k">BITRATE</span>
+            <select id="bitrate" disabled>
+              <option value="64">64</option>
+              <option value="96">96</option>
+              <option value="128" selected>128</option>
+              <option value="160">160</option>
+              <option value="192">192</option>
+              <option value="256">256</option>
+              <option value="320">320</option>
+            </select>
+            <span class="k">kbps</span>
             <span class="hint">&#9432;</span>
           </label>
           <label class="lat-cell" id="codecCell" title="MP3 (via lameenc) or Opus (via libopus). Opus unlocks FEC/DTX and streams as Ogg Opus.">
@@ -221,6 +228,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261207b"></script>
+  <script src="app.js?v=20261207c"></script>
 </body>
 </html>

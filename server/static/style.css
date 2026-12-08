@@ -71,6 +71,28 @@ h1 {
 
 .bpm { display: inline-flex; align-items: center; gap: 8px; }
 
+.midi-ch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.midi-ch select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  min-width: 40px;
+}
+
 .bpm input {
   width: 64px;
   background: var(--panel);
@@ -138,10 +160,47 @@ h1 {
   color: var(--accent);
   border-color: var(--accent);
 }
+.listen-btn.loading {
+  background: var(--panel-2);
+  color: var(--accent);
+  border-color: var(--accent-dim);
+  cursor: wait;
+}
 .listen-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
+.listen-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 1px;
+  min-height: 14px;
+}
+.listen-status.loading { color: var(--accent); }
+.listen-status.loading::before {
+  content: '';
+  display: inline-block;
+  width: 10px; height: 10px;
+  border: 1.5px solid var(--accent-dim);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+.listen-status.playing { color: var(--good); }
+.listen-status.playing::before {
+  content: '';
+  display: inline-block;
+  width: 7px; height: 7px;
+  background: var(--good);
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(88, 192, 138, 0.6);
+}
+.listen-status.err { color: var(--bad); }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .bitrate {
   display: inline-flex;
@@ -469,7 +528,8 @@ main {
   text-transform: uppercase;
   margin-bottom: 8px;
 }
-#inspiration img {
+#inspiration img,
+#inspiration .insp-bg {
   width: 200px;
   height: 200px;
   object-fit: cover;
@@ -477,6 +537,9 @@ main {
   display: block;
   background: var(--panel);
   border: 1px solid var(--border);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 /* -------- mini-mixer -------- */
@@ -588,12 +651,20 @@ main {
   display: flex;
   gap: 24px;
   align-items: center;
-  padding: 8px 14px;
-  margin-top: 4px;
+  padding: 10px 14px;
+  margin-top: 10px;
   background: #11131a;
   border: 1px solid var(--border);
   border-radius: 6px;
   flex-wrap: wrap;
+}
+.routing-title {
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: var(--muted);
+  font-family: ui-monospace, Consolas, monospace;
+  width: 100%;
+  margin-bottom: 2px;
 }
 .routing-cell {
   display: inline-flex;
@@ -725,7 +796,40 @@ kbd {
   #track { grid-template-columns: repeat(8, 1fr); }
   #viz { height: 48px; }
   #inspiration { width: 100%; }
-  #inspiration img { width: 200px; }
+  #inspiration img,
+  #inspiration .insp-bg { width: 200px; }
+}
+
+/* Phone portrait: each mixer channel on its own row, routing cells
+   stacked. Everything else was already acceptable (per user). */
+@media (max-width: 640px) {
+  .mixer {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px;
+  }
+  .mixer-title {
+    grid-column: 1;
+    margin-bottom: 2px;
+  }
+  .chan-head { flex-wrap: wrap; gap: 4px; }
+  .chan-sf-select { max-width: 100%; }
+  .routing {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .routing-cell {
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: space-between;
+  }
+  .routing #usbMidiPort { max-width: 100%; flex: 1; }
+  header {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  main { padding: 14px 10px 12px; }
 }
 
 /* -------- phone-mode drag editor --------

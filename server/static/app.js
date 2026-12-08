@@ -531,45 +531,67 @@ document.getElementById('btnPanic').addEventListener('click', () => {
 });
 
 // --- audio stream (listen button) ---
+// The server is always producing the mixdown — clicking "listen" just opens
+// an HTTP subscriber to /audio. There's no WebRTC and no server-side
+// start-up: the browser's <audio> element pulls chunks from an endless
+// response. Takes 1–3 seconds to buffer enough to decode, so we show a
+// spinner between click and the first audible frame.
 const audioEl = new Audio();
 audioEl.preload = 'none';
+const listenStatusEl = document.getElementById('listenStatus');
 
-function setListenActive(active) {
-  if (active) {
-    listenBtn.classList.add('active');
-    listenBtn.innerHTML = '🔇 mute';
-  } else {
-    listenBtn.classList.remove('active');
-    listenBtn.innerHTML = '🔈 listen';
-  }
+function setListenState(state, msg) {
+  // states: 'idle' | 'loading' | 'playing' | 'err'
+  listenBtn.classList.toggle('active', state === 'playing');
+  listenBtn.classList.toggle('loading', state === 'loading');
+  listenBtn.innerHTML = state === 'playing' ? '🔇 mute' : '🔈 listen';
+  if (!listenStatusEl) return;
+  listenStatusEl.className = 'listen-status';
+  if (state === 'loading') { listenStatusEl.classList.add('loading'); listenStatusEl.textContent = msg || 'connecting to stream…'; }
+  else if (state === 'playing') { listenStatusEl.classList.add('playing'); listenStatusEl.textContent = msg || 'live'; }
+  else if (state === 'err')    { listenStatusEl.classList.add('err');     listenStatusEl.textContent = msg || 'error'; }
+  else                         { listenStatusEl.textContent = ''; }
 }
 
 function stopListening() {
   try { audioEl.pause(); } catch {}
   try { audioEl.removeAttribute('src'); audioEl.load(); } catch {}
-  setListenActive(false);
+  setListenState('idle');
 }
 
 listenBtn.addEventListener('click', () => {
-  if (listenBtn.classList.contains('active')) {
+  if (listenBtn.classList.contains('active') || listenBtn.classList.contains('loading')) {
     stopListening();
   } else {
+    setListenState('loading', 'opening /audio…');
     audioEl.src = '/audio?t=' + Date.now();
     audioEl.play()
-      .then(() => setListenActive(true))
+      .then(() => { /* 'playing' event flips the state */ })
       .catch(err => {
         console.error('[stream] play failed', err);
-        setListenActive(false);
+        setListenState('err', 'browser refused: ' + (err && err.name || 'unknown'));
       });
   }
 });
 
-audioEl.addEventListener('ended', () => setListenActive(false));
+audioEl.addEventListener('loadstart', () => {
+  if (!listenBtn.classList.contains('active')) {
+    setListenState('loading', 'buffering mp3…');
+  }
+});
+audioEl.addEventListener('waiting', () => {
+  if (listenBtn.classList.contains('active')) setListenState('loading', 're-buffering…');
+});
+audioEl.addEventListener('playing', () => setListenState('playing'));
+audioEl.addEventListener('ended', () => setListenState('idle'));
 audioEl.addEventListener('error', () => {
-  if (listenBtn.classList.contains('active')) {
+  // The server never ends the stream normally; an error usually means the
+  // subscription dropped. Retry quietly after a short pause.
+  if (listenBtn.classList.contains('active') || listenBtn.classList.contains('loading')) {
+    setListenState('loading', 'reconnecting…');
     setTimeout(() => {
       audioEl.src = '/audio?t=' + Date.now();
-      audioEl.play().catch(() => setListenActive(false));
+      audioEl.play().catch(() => setListenState('err', 'reconnect failed'));
     }, 1500);
   }
 });
@@ -843,40 +865,37 @@ if (opusDtxEl) {
   });
 }
 
-// Inspiration image: refreshed once per minute from picsum.photos.
-// Old Firefox (Ubuntu 16-era) throws unhandled errors when it tries to
-// generate moz-page-thumb for cross-origin images, which can bubble up as
-// console noise and in extreme cases interferes with other scripts. We
-// bind onerror so the thumbnail failure is contained to this element.
-const inspImg = document.getElementById('inspImg');
+// Inspiration: a <div> with background-image. Using a <div> instead of an
+// <img> element sidesteps Firefox 88 (Ubuntu 16-era) which throws
+// uncatchable moz-page-thumb errors when it tries to generate a thumbnail
+// for a cross-origin image. A detached Image() is still used to preflight
+// the URL so we don't set a broken background-image.
+const inspBg = document.getElementById('inspImg');
 let inspFailCount = 0;
-inspImg.addEventListener('error', (e) => {
-  // Don't let the browser propagate its thumbnail failure to global handlers.
-  if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-  inspFailCount += 1;
-  if (inspFailCount >= 3) {
-    // picsum keeps failing — hide the panel rather than retry forever.
-    const panel = document.getElementById('inspiration');
-    if (panel) panel.style.display = 'none';
-  }
-});
 function refreshInspiration() {
   try {
     const seed = Math.floor(Math.random() * 1_000_000);
-    const img = new Image();
-    img.onload = () => { inspImg.src = img.src; inspFailCount = 0; };
-    img.onerror = () => {
-      // Swallow — the <img>'s own onerror above tracks for the hide decision.
-      inspFailCount += 1;
+    const url = `https://picsum.photos/seed/${seed}/400/400`;
+    const probe = new Image();
+    probe.onload = () => {
+      if (inspBg) inspBg.style.backgroundImage = `url("${url}")`;
+      inspFailCount = 0;
     };
-    img.src = `https://picsum.photos/seed/${seed}/400/400`;
+    probe.onerror = () => {
+      inspFailCount += 1;
+      if (inspFailCount >= 3) {
+        const panel = document.getElementById('inspiration');
+        if (panel) panel.style.display = 'none';
+      }
+    };
+    probe.src = url;
   } catch (e) {
     console.warn('[inspiration] load failed:', e);
   }
 }
-// Global safety net: if the browser raises any unhandled error that
-// originates from an <img> (moz-page-thumb, cross-origin, …), eat it so
-// the rest of the page keeps running.
+// Belt-and-braces: if any stray <img> error bubbles up anyway (an inline
+// one injected by a browser extension, say), eat it so the rest of the
+// page keeps running.
 window.addEventListener('error', (e) => {
   if (e && e.target && e.target.tagName === 'IMG') {
     e.preventDefault();

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from server.audio_stream import AudioStreamer
@@ -522,6 +522,23 @@ async def audio_endpoint():
     return StreamingResponse(gen(), media_type=mime, headers={
         "Cache-Control": "no-cache, no-store",
         "Pragma": "no-cache",
+    })
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_index():
+    """Serve index.html with no-store so a browser never pins a stale HTML.
+    Static assets (CSS/JS/images) still cache freely under the StaticFiles
+    mount; their URLs carry a `?v=` version so a dumb cache can't hold them.
+    The HTML has to re-validate every load for the version bumps to matter."""
+    try:
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+    except Exception as e:
+        return PlainTextResponse(f"index.html missing: {e}", status_code=500)
+    return HTMLResponse(html, headers={
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
     })
 
 
