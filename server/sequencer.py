@@ -37,6 +37,13 @@ class Sequencer:
         # (clean park) from "paused at 0" (user happened to hit pause on
         # the downbeat). Cleared by play() and pause().
         self.stopped_flag = False
+        # Notes we have sent note_on for and not yet matched with a note_off.
+        # Belt-and-suspenders over each sink's own tracking: on stop/pause
+        # the sequencer iterates this set and sends explicit note_offs to
+        # the fanout, so a voice can't sneak past CC 123/120 even if a sink
+        # ignores them (some hardware synths do) or a note_on raced in
+        # after a sink-level panic.
+        self._active_notes: set[tuple[int, int]] = set()  # (channel, note)
 
     @property
     def current_step(self):
@@ -102,13 +109,34 @@ class Sequencer:
 
     def panic(self):
         """MIDI panic: all notes/sound off on every channel. No transport change."""
+        # Explicit note_offs for anything the sequencer sent and hasn't
+        # released yet, then each sink's panic (CC 123/120 everywhere).
+        held = list(self._active_notes)
+        self._active_notes.clear()
+        for _ch, n in held:
+            try:
+                self.midi.note_off(n)
+            except Exception as e:
+                print("[seq] panic explicit note_off err:", e)
         try:
             self.midi.panic()
         except Exception as e:
             print("[seq] panic err:", e)
 
     def _silence_everything(self, panic: bool = False):
-        """Belt-and-braces: panic() covers every channel and tracked note."""
+        """Belt-and-braces: send explicit note_offs for every note the
+        sequencer currently thinks is sounding (covers sinks whose own
+        tracking got out of sync), then either panic() every sink (all
+        channels, CC 123/120) or do an all_notes_off() on channel 0."""
+        # Explicit note_offs first — some hardware synths ignore CC 123/120
+        # on specific channels, and a raw note_off is universally honored.
+        held = list(self._active_notes)
+        self._active_notes.clear()
+        for _ch, n in held:
+            try:
+                self.midi.note_off(n)
+            except Exception as e:
+                print("[seq] explicit note_off err:", e)
         try:
             if panic and hasattr(self.midi, "panic"):
                 self.midi.panic()
@@ -252,10 +280,29 @@ class Sequencer:
                 on_time = max(0.1, min(4.0, s.on_time))
             if not enabled:
                 return
+            # Guard against a previous note_off that never happened (a timing
+            # edge or a user re-trigger on a slow release instrument stacks
+            # voices otherwise). Send an explicit note_off first for the
+            # same pitch, remove it from our active set, then the fresh
+            # note_on starts cleanly.
+            if (0, note) in self._active_notes:
+                try:
+                    self.midi.note_off(note)
+                except Exception as e:
+                    print("[seq] guard note_off err:", e)
+                self._active_notes.discard((0, note))
             self.midi.note_on(note, velocity=vel)
+            self._active_notes.add((0, note))
             step_d = self._step_duration()
             off_at = time.perf_counter() + on_time * step_d
-            self._enqueue(off_at, (lambda n=note: self.midi.note_off(n)))
+
+            def do_note_off(n=note):
+                try:
+                    self.midi.note_off(n)
+                finally:
+                    self._active_notes.discard((0, n))
+
+            self._enqueue(off_at, do_note_off)
 
         self._enqueue(note_on_time, do_note_on)
 
