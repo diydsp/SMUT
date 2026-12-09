@@ -1000,21 +1000,15 @@ kbd {
 .phone-only { display: none; }
 body.phone .phone-only { display: inline-flex; }
 body.phone .song-hint { display: none; }
-body.phone .cell { -webkit-user-select: none; user-select: none; touch-action: none; }
-body.phone .cell.dragging {
+/* Drag interaction is universal now (mouse + touch), so the no-select and
+   touch-cancel rules apply everywhere, not just on phone. */
+.cell { -webkit-user-select: none; user-select: none; touch-action: none; }
+.cell.dragging {
   outline: 2px dashed var(--focus);
   outline-offset: -1px;
 }
-body.phone.drag-mode .cell::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(134, 225, 255, 0.35);
-  pointer-events: none;
-}
 .drag-bar {
-  display: none;
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
@@ -1027,7 +1021,6 @@ body.phone.drag-mode .cell::after {
   font-size: 11px;
   color: var(--muted);
 }
-body.phone .drag-bar { display: inline-flex; }
 .drag-axis {
   display: inline-flex;
   align-items: center;

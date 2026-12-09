@@ -6,7 +6,7 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261208b">
+  <link rel="stylesheet" href="style.css?v=20261208c">
 </head>
 <body>
   <!-- Very top strip: connection status + tab switcher, always visible even
@@ -61,13 +61,13 @@
             <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
             <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
             <span id="transportState" class="transport-state">&mdash;</span>
-            <span class="drag-bar phone-only" aria-label="drag editor">
+            <span class="drag-bar" aria-label="drag editor">
               <span class="drag-axis" title="What a horizontal drag changes">
                 <span class="k">X</span>
-                <label class="drag-pill"><input type="radio" name="dragX" value="pos" checked><span>pos</span></label>
                 <label class="drag-pill"><input type="radio" name="dragX" value="note"><span>note</span></label>
                 <label class="drag-pill"><input type="radio" name="dragX" value="vel"><span>vel</span></label>
                 <label class="drag-pill"><input type="radio" name="dragX" value="len"><span>len</span></label>
+                <label class="drag-pill"><input type="radio" name="dragX" value="pos" checked><span>pos</span></label>
               </span>
               <span class="drag-axis" title="What a vertical drag changes">
                 <span class="k">Y</span>
@@ -77,7 +77,7 @@
                 <label class="drag-pill"><input type="radio" name="dragY" value="pos"><span>pos</span></label>
               </span>
             </span>
-            <div id="dragHud" class="drag-hud phone-only" aria-live="polite" hidden></div>
+            <div id="dragHud" class="drag-hud" aria-live="polite" hidden></div>
           </div>
 
           <div class="stream-bar" aria-label="listen &amp; record">
@@ -257,6 +257,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261208b"></script>
+  <script src="app.js?v=20261208c"></script>
 </body>
 </html>

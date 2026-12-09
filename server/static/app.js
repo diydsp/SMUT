@@ -268,31 +268,28 @@ function buildCells(count) {
       <div class="idx">${String(i + 1).padStart(2, '0')}</div>
     `;
 
-    cell.addEventListener('mousedown', () => {
-      cell._wasFocused = (document.activeElement === cell);
-    });
-    cell.addEventListener('click', () => {
-      // In drag mode, a click without a measurable drag is a toggle too.
-      if (cell._wasFocused) send({ type: 'toggle', step: i });
-    });
-
-    // --- pointer drag-edit (phone) ---
-    // Any touch-drag past 6 px edits attributes per the X/Y radio picks.
-    // Tap (no meaningful motion) falls through to the regular click→toggle.
-    // Mouse always keeps click-to-toggle so the desktop keyboard flow is
-    // untouched.
-    let drag = null; // {startX, startY, lastXUnits, lastYUnits, step}
+    // --- unified pointer drag-edit (mouse + touch) ---
+    // Any drag past the per-axis threshold edits attributes per the X/Y
+    // radios. A no-movement "tap" on a cell that was already focused toggles
+    // it; a tap on a different cell just focuses it (so you can click to
+    // select without immediately flipping the step). HUD only appears on
+    // first real motion, so a plain click never flashes it.
+    let drag = null;
     cell.addEventListener('pointerdown', (e) => {
-      if (!document.body.classList.contains('phone')) return;
-      if (e.pointerType === 'mouse') return;
-      drag = { startX: e.clientX, startY: e.clientY, lastXUnits: 0, lastYUnits: 0, step: i };
+      // Ignore non-primary buttons (right/middle click, multitouch second finger).
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const wasFocused = (document.activeElement === cell);
+      drag = {
+        startX: e.clientX, startY: e.clientY,
+        lastXUnits: 0, lastYUnits: 0,
+        step: i, wasFocused, hudShown: false,
+      };
       const s0 = state && state.steps && state.steps[i];
       dragPred = s0 ? { note: s0.note, velocity: s0.velocity, on_time: s0.on_time, microtiming: s0.microtiming } : null;
-      cell.classList.add('dragging');
       try { cell.setPointerCapture(e.pointerId); } catch {}
       cell.focus();
-      showDragHud(i);
-      e.preventDefault();
+      // Prevent touch scroll + any text-select behavior while dragging.
+      if (e.pointerType === 'touch') e.preventDefault();
     });
     cell.addEventListener('pointermove', (e) => {
       if (!drag) return;
@@ -307,13 +304,23 @@ function buildCells(count) {
       if (yDelta !== 0) { fireAxisDelta(dragY, drag.step, yDelta); dragPredApply(dragY, yDelta); }
       drag.lastXUnits = xUnits;
       drag.lastYUnits = yUnits;
-      if (xDelta || yDelta) updateDragHud(drag.step);
+      if (xDelta || yDelta) {
+        if (!drag.hudShown) {
+          cell.classList.add('dragging');
+          showDragHud(drag.step);
+          drag.hudShown = true;
+        } else {
+          updateDragHud(drag.step);
+        }
+      }
     });
     const endDrag = (e) => {
       if (!drag) return;
-      // A finger that barely moved counts as a tap → toggle the step.
       const moved = Math.abs(drag.lastXUnits) > 0 || Math.abs(drag.lastYUnits) > 0;
-      if (!moved) send({ type: 'toggle', step: drag.step });
+      // Treat as a tap if there was no editing motion. Toggle only when the
+      // cell was ALREADY focused — otherwise the first click just selects
+      // (which is what the user expects when picking a step to look at).
+      if (!moved && drag.wasFocused) send({ type: 'toggle', step: drag.step });
       drag = null;
       dragPred = null;
       cell.classList.remove('dragging');
@@ -420,19 +427,15 @@ function setVizPlayhead(step) {
 }
 
 // --- viz click → jump focus ---
-// Click on a note rect to jump the cursor to that step. If several notes
-// overlap under the click, remember the set sorted by step and cycle
-// through them on repeat clicks. An empty click just focuses the step the
-// grid column maps to.
+// Click on a note rect to jump the cursor to that step. Hit-test uses BOTH
+// X and Y of the SVG viewBox, so a click above a note's bar (empty space in
+// its column) falls through to the column's step instead of grabbing the
+// nearby rect. When several notes truly overlap at the click point we
+// cycle through them on repeat clicks at the SAME spot; any click at a
+// different spot resets the cycle so switching focus to another rect is
+// instant (no lockout from the previous selection).
 let _vizClickCycle = { key: '', idx: -1 };
-function vizStepFromEvent(e) {
-  const r = vizSvg.getBoundingClientRect();
-  if (r.width <= 0) return 0;
-  // SVG viewBox is 160x24; map clientX linearly.
-  const vbX = (e.clientX - r.left) / r.width * 160;
-  return Math.max(0, Math.min(15, Math.floor(vbX / 10))), vbX;
-}
-function vizNotesAt(vbX, steps) {
+function vizNotesAt(vbX, vbY, steps) {
   const hits = [];
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
@@ -440,7 +443,9 @@ function vizNotesAt(vbX, steps) {
     const mt = s.microtiming ?? 0;
     const sx = i * 10 + (mt / 12) * 10;
     const sw = Math.max(0.6, Number(s.on_time) * 10);
-    if (vbX >= sx && vbX <= sx + sw) hits.push(i);
+    const sh = (s.velocity / 9) * 22;
+    const sy = 23 - sh;
+    if (vbX >= sx && vbX <= sx + sw && vbY >= sy && vbY <= sy + sh + 0.5) hits.push(i);
   }
   hits.sort((a, b) => a - b);
   return hits;
@@ -448,13 +453,16 @@ function vizNotesAt(vbX, steps) {
 function onVizClick(e) {
   if (!state || !cells.length) return;
   const r = vizSvg.getBoundingClientRect();
-  if (r.width <= 0) return;
+  if (r.width <= 0 || r.height <= 0) return;
   const vbX = (e.clientX - r.left) / r.width * 160;
+  const vbY = (e.clientY - r.top)  / r.height * 24;
   const columnStep = Math.max(0, Math.min(cells.length - 1, Math.floor(vbX / 10)));
-  const hits = vizNotesAt(vbX, state.steps);
+  const hits = vizNotesAt(vbX, vbY, state.steps);
   let target;
   if (hits.length) {
-    const key = hits.join(',');
+    // Cycle key pins the cycle to the exact column of the click, so moving
+    // to a different column always resets.
+    const key = columnStep + ':' + hits.join(',');
     if (_vizClickCycle.key === key) {
       _vizClickCycle.idx = (_vizClickCycle.idx + 1) % hits.length;
     } else {
