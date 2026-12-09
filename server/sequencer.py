@@ -20,6 +20,10 @@ class Sequencer:
         self.midi = midi
         self.on_step = on_step
         self.on_transport = None
+        # Fires once per measure (when the step wraps back to 0). Clients use
+        # it as a sync anchor for predictive playhead rendering so they can
+        # keep the cursor matched to the server without a tick per step.
+        self.on_measure = None
         self._shutdown_evt = threading.Event()
         self._wake = threading.Event()
         self._thread = None
@@ -29,6 +33,10 @@ class Sequencer:
         self._transport_lock = threading.Lock()
         self._current_step = 0
         self.is_playing = True
+        # True only after an explicit stop() — distinguishes "stopped at 0"
+        # (clean park) from "paused at 0" (user happened to hit pause on
+        # the downbeat). Cleared by play() and pause().
+        self.stopped_flag = False
 
     @property
     def current_step(self):
@@ -62,6 +70,7 @@ class Sequencer:
         with self._transport_lock:
             was_playing = self.is_playing
             self.is_playing = True
+            self.stopped_flag = False
             # Always re-prime if we have nothing scheduled, even when we
             # thought we were playing already (the bug the user hit).
             if not was_playing or self._peek_time() is None:
@@ -74,6 +83,7 @@ class Sequencer:
         with self._transport_lock:
             if self.is_playing:
                 self.is_playing = False
+                self.stopped_flag = False
                 self._clear_events()
                 self._silence_everything()
                 changed = True
@@ -84,6 +94,7 @@ class Sequencer:
         """Transport stop: pause + rewind + panic (clears every held note)."""
         with self._transport_lock:
             self.is_playing = False
+            self.stopped_flag = True
             self._clear_events()
             self._silence_everything(panic=True)
             self._current_step = 0
@@ -182,6 +193,17 @@ class Sequencer:
                         fn()
                     except Exception as e:
                         print("[seq] event error:", e)
+                    # If stop/pause flipped is_playing while fn() was
+                    # halfway through sending a note_on, the main thread's
+                    # panic has already completed and the new voice is now
+                    # hanging. Re-panic from inside the sequencer thread so
+                    # the race can't leak a held note past Stop.
+                    if not self.is_playing:
+                        try:
+                            self.midi.panic()
+                        except Exception as e:
+                            print("[seq] post-stop panic err:", e)
+                        break
 
                 if not self.is_playing:
                     continue
@@ -248,6 +270,14 @@ class Sequencer:
         step_dur = self._step_duration()
         with self.song.lock:
             num = len(self.song.steps)
+        # Measure anchor: on step 0, give clients the freshest BPM / step
+        # period so their predictive playhead can resync without waiting for
+        # the next step tick. Position is implicitly 0 (that's the hook).
+        if step_index == 0 and self.on_measure is not None:
+            try:
+                self.on_measure(num, step_dur)
+            except Exception as e:
+                print("[seq] on_measure err:", e)
         next_index = (step_index + 1) % num
         next_step_time = planned_time + step_dur
 

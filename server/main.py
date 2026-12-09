@@ -127,13 +127,33 @@ def _on_transport(playing: bool, step: int):
             print(f"[smut] midi transport err: {e}")
     _last_playing = playing
     midi_clock.set_playing(playing)
+    # The sequencer owns the stopped-vs-paused distinction via its
+    # stopped_flag (set by stop(), cleared by play()/pause()), so pausing on
+    # the downbeat still shows "paused" rather than masquerading as stopped.
     broadcaster.send_all_threadsafe({
-        "type": "transport", "playing": playing, "step": step
+        "type": "transport",
+        "playing": playing,
+        "step": step,
+        "stopped": sequencer.stopped_flag,
+    })
+
+
+def _on_measure(num_steps: int, step_dur: float):
+    """Per-measure sync anchor. Lets clients re-pin their predictive
+    playhead to the server's clock once per bar."""
+    broadcaster.send_all_threadsafe({
+        "type": "sync",
+        "step": 0,
+        "bpm": song.bpm,
+        "step_period_ms": step_dur * 1000.0,
+        "measure_period_ms": step_dur * num_steps * 1000.0,
+        "num_steps": num_steps,
     })
 
 
 sequencer = Sequencer(song, midi, on_step=_on_step)
 sequencer.set_on_transport(_on_transport)
+sequencer.on_measure = _on_measure
 
 
 def _lan_ip() -> str:
@@ -556,7 +576,11 @@ async def ws_endpoint(ws: WebSocket):
         await ws.send_text(json.dumps({
             "type": "state",
             "song": song.to_dict(),
-            "transport": {"playing": sequencer.is_playing, "step": sequencer.current_step},
+            "transport": {
+                "playing": sequencer.is_playing,
+                "step": sequencer.current_step,
+                "stopped": sequencer.stopped_flag,
+            },
             "audio": audio_streamer.status(),
             "routing": _routing_snapshot(),
         }))

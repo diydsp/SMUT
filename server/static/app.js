@@ -112,6 +112,10 @@ const midiTransportEl      = document.getElementById('midiTransport');
 const midiTransportLabelEl = document.getElementById('midiTransportLabel');
 const midiClockEl          = document.getElementById('midiClock');
 const midiClockLabelEl     = document.getElementById('midiClockLabel');
+const syncSoundBtn         = document.getElementById('syncSoundBtn');
+const syncOffsetSliderEl   = document.getElementById('syncOffsetSlider');
+const syncOffsetReadoutEl  = document.getElementById('syncOffsetReadout');
+const syncResetBtn         = document.getElementById('syncResetBtn');
 
 // --- tabs (song / audio) ---
 const tabButtons = document.querySelectorAll('.tab-btn');
@@ -608,22 +612,32 @@ function renderState() {
   updateSelInfo();
 }
 
-// --- predictive playhead ---
-// WebSocket tick arrivals jitter on slow machines (load average not CPU),
-// making the active-cell outline step unevenly. We decouple the visual
-// cadence from the WS rate: each real tick is a "sync point" — between
-// ticks, a rAF loop advances the playhead on the client-side clock derived
-// from BPM. The server is still authoritative; mismatches snap on arrival.
-let lastTickClient = 0;     // performance.now() at the last real tick
-let lastTickStep = -1;      // step number from the last real tick
+// --- predictive playhead + audio sync ---
+// Phase 1 sync: server emits a "sync" message at step 0 of every measure
+// carrying the step period derived from the current BPM. The client times
+// each sync arrival against performance.now() and uses that as the anchor;
+// between syncs (and between step ticks) a rAF loop advances the cursor on
+// the local clock. Real step ticks still refine the anchor so drift can't
+// build up between measure boundaries.
+//
+// Phase 2 sync: the user presses "Sync sound" the moment they *hear* the
+// downbeat. The measured delay between the latest sync anchor and that
+// press is `audioOffsetMs` — the audio pipeline's latency. The rAF loop
+// then lags the cursor by audioOffsetMs so the on-screen playhead matches
+// what the user is actually hearing.
+let lastTickClient = 0;     // performance.now() at the last sync/step
+let lastTickStep = -1;      // step the anchor corresponds to
 let predictedStep = -1;     // what we're currently showing
+let audioOffsetMs = 0;      // measured audio pipeline delay
+let audioOffsetSliderSteps = 0; // fine-tune from the ±2-step slider
+let syncStepPeriodMs = null;    // most recent period from server (preferred)
+
 function stepPeriodMs() {
-  const bpm = (state && state.bpm) ? state.bpm : (transport && transport.bpm) ? transport.bpm : 120;
+  if (syncStepPeriodMs && syncStepPeriodMs > 0) return syncStepPeriodMs;
+  const bpm = (state && state.bpm) ? state.bpm : 120;
   return 60000 / bpm / 4;
 }
-function nSteps() {
-  return cells.length || 16;
-}
+function nSteps() { return cells.length || 16; }
 
 function updatePlayhead(step) {
   if (predictedStep !== step) {
@@ -635,29 +649,104 @@ function updatePlayhead(step) {
   setVizPlayhead(step);
 }
 
-// Real tick from server: record it and show it. The rAF loop below will
-// auto-advance from here if the next tick is late.
+// Real tick from server: record it and show it.
 function onServerTick(step) {
   lastTickClient = performance.now();
   lastTickStep = step;
-  updatePlayhead(step);
+  updatePlayhead(stepWithOffset(step, 0));
+}
+
+// Fresh measure anchor from the server (step 0 + BPM-derived period).
+function onServerSync(msg) {
+  if (typeof msg.step_period_ms === 'number') syncStepPeriodMs = msg.step_period_ms;
+  lastTickClient = performance.now();
+  lastTickStep = (typeof msg.step === 'number') ? msg.step : 0;
+  updatePlayhead(stepWithOffset(lastTickStep, 0));
+}
+
+// Apply audio offset (measured + slider) to a server-authoritative step.
+function stepWithOffset(baseStep, extraElapsedMs) {
+  const period = stepPeriodMs();
+  const n = nSteps();
+  if (period <= 0 || n <= 0) return baseStep;
+  const offsetMs = audioOffsetMs + audioOffsetSliderSteps * period;
+  // Subtract the offset: positive offset means audio arrives LATER than the
+  // server sent it, so the displayed cursor should LAG the server by that
+  // much.
+  const shiftedElapsed = extraElapsedMs - offsetMs;
+  let steps = Math.floor(shiftedElapsed / period);
+  // JS % with a negative numerator keeps the sign, so normalize to [0, n).
+  let out = ((baseStep + steps) % n + n) % n;
+  return out;
 }
 
 function playheadRaf() {
   if (transport && transport.playing && lastTickStep >= 0) {
     const elapsed = performance.now() - lastTickClient;
-    const period = stepPeriodMs();
-    // How many whole step-periods have passed since the last server tick?
-    const advance = Math.floor(elapsed / period);
-    const n = nSteps();
-    if (advance > 0 && n > 0) {
-      const want = (lastTickStep + advance) % n;
-      if (want !== predictedStep) updatePlayhead(want);
-    }
+    const want = stepWithOffset(lastTickStep, elapsed);
+    if (want !== predictedStep) updatePlayhead(want);
   }
   requestAnimationFrame(playheadRaf);
 }
 if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(playheadRaf);
+
+function formatOffset() {
+  if (!syncOffsetReadoutEl) return;
+  const period = stepPeriodMs();
+  const totalMs = audioOffsetMs + audioOffsetSliderSteps * period;
+  const stepsEq = period > 0 ? (totalMs / period) : 0;
+  syncOffsetReadoutEl.textContent =
+    `${stepsEq.toFixed(2)} steps · ${totalMs.toFixed(0)} ms`;
+}
+function setAudioOffset(ms) {
+  audioOffsetMs = ms;
+  try { localStorage.setItem('smut.audioOffsetMs', String(ms)); } catch {}
+  formatOffset();
+}
+function setSliderSteps(n) {
+  audioOffsetSliderSteps = n;
+  if (syncOffsetSliderEl && Number(syncOffsetSliderEl.value) !== n) {
+    syncOffsetSliderEl.value = String(n);
+  }
+  try { localStorage.setItem('smut.audioOffsetSliderSteps', String(n)); } catch {}
+  formatOffset();
+}
+// Restore persisted sync values.
+try {
+  const savedMs = parseFloat(localStorage.getItem('smut.audioOffsetMs'));
+  if (!isNaN(savedMs)) audioOffsetMs = savedMs;
+  const savedSlider = parseFloat(localStorage.getItem('smut.audioOffsetSliderSteps'));
+  if (!isNaN(savedSlider)) audioOffsetSliderSteps = savedSlider;
+  if (syncOffsetSliderEl) syncOffsetSliderEl.value = String(audioOffsetSliderSteps);
+  formatOffset();
+} catch {}
+
+if (syncSoundBtn) {
+  syncSoundBtn.addEventListener('click', () => {
+    // Elapsed since the last known server step anchor is exactly the
+    // round-trip audio latency, modulo the step period (so the user can
+    // press on any beat they hear, not just step 0 — we subtract any whole
+    // steps' worth of lag and keep the within-step residue).
+    if (lastTickStep < 0) return;
+    const period = stepPeriodMs();
+    const raw = performance.now() - lastTickClient;
+    const residue = period > 0 ? ((raw % period) + period) % period : raw;
+    setAudioOffset(residue);
+    syncSoundBtn.classList.add('flash');
+    setTimeout(() => syncSoundBtn.classList.remove('flash'), 180);
+  });
+}
+if (syncOffsetSliderEl) {
+  syncOffsetSliderEl.addEventListener('input', () => {
+    setSliderSteps(parseFloat(syncOffsetSliderEl.value) || 0);
+  });
+}
+if (syncResetBtn) {
+  syncResetBtn.addEventListener('click', () => {
+    setAudioOffset(0);
+    setSliderSteps(0);
+  });
+}
 
 function updateSelInfo() {
   if (!state || focusedStep < 0) {
@@ -697,7 +786,9 @@ function updateSelInfo() {
 function applyTransport(t) {
   if (!t) return;
   transport = t;
-  transportState.textContent = t.playing ? 'playing' : 'paused';
+  // Stopped vs paused: server sends stopped=true when it's parked at step 0,
+  // which is the state Stop leaves us in (pause keeps position).
+  transportState.textContent = t.playing ? 'playing' : (t.stopped ? 'stopped' : 'paused');
   btnPlay.classList.toggle('active', t.playing);
   btnPause.classList.toggle('active', !t.playing);
   if (!t.playing) updatePlayhead(t.step);
@@ -731,8 +822,10 @@ function connect() {
       renderState();
     } else if (msg.type === 'tick') {
       onServerTick(msg.step);
+    } else if (msg.type === 'sync') {
+      onServerSync(msg);
     } else if (msg.type === 'transport') {
-      applyTransport({ playing: msg.playing, step: msg.step });
+      applyTransport({ playing: msg.playing, step: msg.step, stopped: msg.stopped });
     } else if (msg.type === 'audio') {
       applyAudio(msg.audio);
     } else if (msg.type === 'routing') {
@@ -778,7 +871,13 @@ progUpBtn.addEventListener('click',   () => send({ type: 'nudge_program', delta:
 progDownBtn.addEventListener('click', () => send({ type: 'nudge_program', delta: -1 }));
 
 btnPlay.addEventListener('click',  () => send({ type: 'transport', action: 'play'  }));
-btnPause.addEventListener('click', () => send({ type: 'transport', action: 'pause' }));
+btnPause.addEventListener('click', () => {
+  // If already paused, pause button toggles back to play. This makes the
+  // one button do "hold and resume" without reaching across the row to
+  // play — the pause state effectively becomes a bookmark.
+  const playing = transport && transport.playing;
+  send({ type: 'transport', action: playing ? 'pause' : 'play' });
+});
 btnStop.addEventListener('click',  () => send({ type: 'transport', action: 'stop'  }));
 document.getElementById('btnPanic').addEventListener('click', () => {
   send({ type: 'transport', action: 'panic' });

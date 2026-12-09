@@ -6,7 +6,7 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261208d">
+  <link rel="stylesheet" href="style.css?v=20261208e">
 </head>
 <body>
   <!-- Very top strip: connection status + tab switcher, always visible even
@@ -80,6 +80,13 @@
               <span class="k">STEPS/ROW</span>
               <input id="stepsPerRow" type="number" min="1" max="16" value="16" step="1">
             </label>
+          </div>
+          <div class="song-row sync-row" aria-label="playhead sync">
+            <span class="k" title="Shift the on-screen cursor so it matches what you're actually hearing. Compensates for audio-output latency between the server sending a note and you hearing it.">AUDIO&nbsp;SYNC</span>
+            <button id="syncSoundBtn" class="sync-btn" title="Press on the DOWNBEAT you hear. The client measures how far it is from the server's step 0 right now and uses that as the offset.">Sync sound</button>
+            <input id="syncOffsetSlider" type="range" min="-2" max="2" step="0.05" value="0" title="Fine-tune ±2 steps">
+            <span id="syncOffsetReadout" class="sync-readout">0 steps</span>
+            <button id="syncResetBtn" class="sync-reset" title="Clear the measured offset and the fine-tune slider">reset</button>
           </div>
           <div class="song-row">
             <div class="prog" title="General-MIDI program change sent to every sink (local + USB)">
@@ -284,6 +291,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261208d"></script>
+  <script src="app.js?v=20261208e"></script>
 </body>
 </html>
