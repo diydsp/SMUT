@@ -6,9 +6,22 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261208a">
+  <link rel="stylesheet" href="style.css?v=20261208b">
 </head>
 <body>
+  <!-- Very top strip: connection status + tab switcher, always visible even
+       with the header scrolled off. -->
+  <div class="top-strip">
+    <span class="conn-wrap">
+      <span class="dot" id="dot"></span>
+      <span id="conn">connecting&hellip;</span>
+    </span>
+    <nav class="tabs" role="tablist" aria-label="panels">
+      <button class="tab-btn active" role="tab" data-tab="song" aria-selected="true">SONG</button>
+      <button class="tab-btn"        role="tab" data-tab="audio" aria-selected="false">SERVER CONTROL</button>
+    </nav>
+  </div>
+
   <header>
     <div class="title">
       <h1>SMUT</h1>
@@ -34,17 +47,8 @@
         <input id="bpm" type="number" min="20" max="300" value="120" step="1">
         <button id="bpmUp"   class="bpm-btn" aria-label="BPM up">+</button>
       </label>
-      <span class="conn-wrap">
-        <span class="dot" id="dot"></span>
-        <span id="conn">connecting&hellip;</span>
-      </span>
     </div>
   </header>
-
-  <nav class="tabs" role="tablist" aria-label="panels">
-    <button class="tab-btn active" role="tab" data-tab="song" aria-selected="true">SONG</button>
-    <button class="tab-btn"        role="tab" data-tab="audio" aria-selected="false">SERVER CONTROL</button>
-  </nav>
 
   <main>
     <!-- ============ SONG TAB ============ -->
@@ -253,6 +257,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261208a"></script>
+  <script src="app.js?v=20261208b"></script>
 </body>
 </html>

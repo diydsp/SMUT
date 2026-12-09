@@ -187,6 +187,19 @@ function fireAxisDelta(pick, step, deltaUnits) {
   else if (pick === 'len') send({ type: 'nudge_on_time',    step, delta: deltaUnits * 0.1 });
   else if (pick === 'pos') send({ type: 'nudge_microtiming', step, delta: deltaUnits });
 }
+// Optimistic HUD state: each pointermove bumps this by the same delta we send
+// to the server, so the HUD reflects the LAST motion immediately instead of
+// waiting for the WebSocket echo (which arrives after we've already rendered).
+// Cleared on pointerup; replaced wholesale on pointerdown from state.
+let dragPred = null;
+function dragPredApply(pick, delta) {
+  if (!dragPred) return;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  if (pick === 'note')      dragPred.note = clamp(dragPred.note + delta, 0, 127);
+  else if (pick === 'vel')  dragPred.velocity = clamp(dragPred.velocity + delta, 0, 127);
+  else if (pick === 'len')  dragPred.on_time = clamp(dragPred.on_time + delta * 0.1, 0, 10);
+  else if (pick === 'pos')  dragPred.microtiming = clamp(dragPred.microtiming + delta, -5, 5);
+}
 function axisLabel(pick) {
   return { note: 'pitch', vel: 'velocity', len: 'length', pos: 'position' }[pick] || pick;
 }
@@ -208,7 +221,9 @@ function hideDragHud() {
 }
 function updateDragHud(step) {
   if (!dragHudEl || !state) return;
-  const s = state.steps[step];
+  // Prefer the optimistic prediction over state while a drag is active;
+  // state.steps[step] is one WS round-trip behind the finger.
+  const s = dragPred || state.steps[step];
   if (!s) return;
   // Headline is Y attribute (that's what the finger's primary motion
   // tracks); X attribute shown below. Keeps the most interesting value
@@ -271,6 +286,8 @@ function buildCells(count) {
       if (!document.body.classList.contains('phone')) return;
       if (e.pointerType === 'mouse') return;
       drag = { startX: e.clientX, startY: e.clientY, lastXUnits: 0, lastYUnits: 0, step: i };
+      const s0 = state && state.steps && state.steps[i];
+      dragPred = s0 ? { note: s0.note, velocity: s0.velocity, on_time: s0.on_time, microtiming: s0.microtiming } : null;
       cell.classList.add('dragging');
       try { cell.setPointerCapture(e.pointerId); } catch {}
       cell.focus();
@@ -286,8 +303,8 @@ function buildCells(count) {
       const yUnits = -Math.trunc(dy / DRAG_PX_PER_UNIT[dragY]);
       const xDelta = xUnits - drag.lastXUnits;
       const yDelta = yUnits - drag.lastYUnits;
-      if (xDelta !== 0) fireAxisDelta(dragX, drag.step, xDelta);
-      if (yDelta !== 0) fireAxisDelta(dragY, drag.step, yDelta);
+      if (xDelta !== 0) { fireAxisDelta(dragX, drag.step, xDelta); dragPredApply(dragX, xDelta); }
+      if (yDelta !== 0) { fireAxisDelta(dragY, drag.step, yDelta); dragPredApply(dragY, yDelta); }
       drag.lastXUnits = xUnits;
       drag.lastYUnits = yUnits;
       if (xDelta || yDelta) updateDragHud(drag.step);
@@ -298,6 +315,7 @@ function buildCells(count) {
       const moved = Math.abs(drag.lastXUnits) > 0 || Math.abs(drag.lastYUnits) > 0;
       if (!moved) send({ type: 'toggle', step: drag.step });
       drag = null;
+      dragPred = null;
       cell.classList.remove('dragging');
       hideDragHud();
       try { cell.releasePointerCapture(e.pointerId); } catch {}
