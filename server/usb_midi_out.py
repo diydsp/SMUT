@@ -294,6 +294,28 @@ class UsbMidiOut:
             return
         self._silence_all()
 
+    # ---- MIDI real-time (System Real-Time) messages ----
+    # These are single-byte status messages (0xF8-0xFF) that may be
+    # interleaved with running status. midiOutShortMsg takes a 4-byte DWORD;
+    # for a 1-byte message the status sits in the low byte and the rest are 0.
+
+    def send_realtime(self, status_byte: int):
+        if not self.enabled:
+            return
+        self._shortmsg(status_byte & 0xFF)
+
+    def send_clock_tick(self):
+        self.send_realtime(0xF8)
+
+    def send_transport_start(self):
+        self.send_realtime(0xFA)
+
+    def send_transport_continue(self):
+        self.send_realtime(0xFB)
+
+    def send_transport_stop(self):
+        self.send_realtime(0xFC)
+
     def panic(self):
         """Every channel: note-offs for tracked notes, then CC 123 + CC 120."""
         if not self.enabled:

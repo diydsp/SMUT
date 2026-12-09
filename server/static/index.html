@@ -6,7 +6,7 @@
   <title>SMUT</title>
   <!-- HTML cache headers are no-store (set by the server). Static assets
        carry a version query so a dumb cache can't pin an old file. -->
-  <link rel="stylesheet" href="style.css?v=20261208c">
+  <link rel="stylesheet" href="style.css?v=20261208d">
 </head>
 <body>
   <!-- Very top strip: connection status + tab switcher, always visible even
@@ -27,27 +27,6 @@
       <h1>SMUT</h1>
       <div class="sub">Simultaneous Multi&#8209;User Tracker</div>
     </div>
-    <div class="controls">
-      <div class="prog" title="General-MIDI program change sent to every sink (local + USB)">
-        <span class="k">MIDI PROGRAM CHANGE</span>
-        <button id="progDown" aria-label="program down">&minus;</button>
-        <span id="progNum">1</span>
-        <span id="progName">&mdash;</span>
-        <button id="progUp" aria-label="program up">+</button>
-      </div>
-      <label class="midi-ch" title="USB MIDI OUT channel (1&ndash;16). Local MIDI always goes to channel 1.">
-        <span class="k">MIDI OUT CH</span>
-        <select id="usbMidiChannel">
-          <!-- populated by JS -->
-        </select>
-      </label>
-      <label class="bpm" title="Tempo in beats per minute (20&ndash;300)">
-        <span class="k">BPM</span>
-        <button id="bpmDown" class="bpm-btn" aria-label="BPM down">&minus;</button>
-        <input id="bpm" type="number" min="20" max="300" value="120" step="1">
-        <button id="bpmUp"   class="bpm-btn" aria-label="BPM up">+</button>
-      </label>
-    </div>
   </header>
 
   <main>
@@ -59,7 +38,6 @@
             <button id="btnPlay" class="transport-btn" title="Play" aria-label="play">&#9654;</button>
             <button id="btnPause" class="transport-btn" title="Pause" aria-label="pause">&#10073;&#10073;</button>
             <button id="btnStop" class="transport-btn" title="Stop (pause + rewind + all-notes-off)" aria-label="stop">&#9632;</button>
-            <button id="btnPanic" class="transport-btn panic-btn" title="MIDI panic: all notes off on every channel, every sink" aria-label="panic">PANIC</button>
             <span id="transportState" class="transport-state">&mdash;</span>
             <span class="drag-bar" aria-label="drag editor">
               <span class="drag-axis" title="What a horizontal drag changes">
@@ -90,6 +68,33 @@
               <button id="recStop"  class="rec-btn rec-stop"  aria-label="stop recording"  disabled>Stop</button>
               <span id="recStatus" class="rec-status" aria-live="polite"></span>
             </div>
+          </div>
+          <div class="song-row">
+            <label class="bpm" title="Tempo in beats per minute (20&ndash;300)">
+              <span class="k">BPM</span>
+              <button id="bpmDown" class="bpm-btn" aria-label="BPM down">&minus;</button>
+              <input id="bpm" type="number" min="20" max="300" value="120" step="1">
+              <button id="bpmUp"   class="bpm-btn" aria-label="BPM up">+</button>
+            </label>
+            <label class="cols-ctl" title="Steps per row in the grid below. Fewer rows + bigger cells when you want to focus.">
+              <span class="k">STEPS/ROW</span>
+              <input id="stepsPerRow" type="number" min="1" max="16" value="16" step="1">
+            </label>
+          </div>
+          <div class="song-row">
+            <div class="prog" title="General-MIDI program change sent to every sink (local + USB)">
+              <span class="k">MIDI PROGRAM CHANGE</span>
+              <button id="progDown" aria-label="program down">&minus;</button>
+              <span id="progNum">1</span>
+              <span id="progName">&mdash;</span>
+              <button id="progUp" aria-label="program up">+</button>
+            </div>
+            <label class="midi-ch" title="USB MIDI OUT channel (1&ndash;16). Local MIDI always goes to channel 1.">
+              <span class="k">MIDI OUT CH</span>
+              <select id="usbMidiChannel">
+                <!-- populated by JS -->
+              </select>
+            </label>
           </div>
           <svg id="viz" viewBox="0 0 160 24" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
             <g id="vizGrid"></g>
@@ -183,7 +188,29 @@
           <select id="usbMidiPort" title="USB MIDI output port" disabled>
             <option value="">(no port)</option>
           </select>
-          <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface. Channel picker is in the header.">&#9432;</span>
+          <span class="hint" id="usbMidiHint" title="Routes notes out to a USB MIDI interface. Channel picker is in the Song tab.">&#9432;</span>
+        </div>
+        <div class="routing-cell">
+          <span class="k">SEND&nbsp;MIDI&nbsp;TRANSPORT</span>
+          <label class="switch">
+            <input type="checkbox" id="midiTransport">
+            <span class="slider"></span>
+            <span class="switch-label" id="midiTransportLabel">off</span>
+          </label>
+          <span class="hint" title="Sends Start (0xFA) when the sequencer begins at step 1, Continue (0xFB) when it resumes from pause, and Stop (0xFC) on pause or stop. USB MIDI only.">&#9432;</span>
+        </div>
+        <div class="routing-cell">
+          <span class="k">SEND&nbsp;MIDI&nbsp;TEMPO&nbsp;TICKS</span>
+          <label class="switch">
+            <input type="checkbox" id="midiClock">
+            <span class="slider"></span>
+            <span class="switch-label" id="midiClockLabel">off</span>
+          </label>
+          <span class="hint" title="Sends MIDI real-time clock (0xF8) at 24 PPQN, paced from the current BPM. Only while playing. USB MIDI only.">&#9432;</span>
+        </div>
+        <div class="routing-cell">
+          <span class="k">PANIC</span>
+          <button id="btnPanic" class="panic-btn" title="Send MIDI All Notes Off + All Sound Off on every channel, every sink" aria-label="panic">Send MIDI All Notes Off All Channels</button>
         </div>
       </div>
 
@@ -257,6 +284,6 @@
     </section>
   </main>
 
-  <script src="app.js?v=20261208c"></script>
+  <script src="app.js?v=20261208d"></script>
 </body>
 </html>

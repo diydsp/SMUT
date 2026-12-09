@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from server.audio_stream import AudioStreamer
+from server.midi_clock import MidiClock
 from server.midi_fanout import MidiFanout
 from server.midi_out import MidiOut
 from server.sequencer import Sequencer
@@ -73,6 +74,15 @@ midi = MidiFanout([midi_out, audio_streamer.fluid, usb_midi])
 # machine). Only ever affects midi_out membership in the fanout; fluid stays.
 midi_local_enabled = True
 
+# MIDI sync broadcast: Transport messages (0xFA/0xFB/0xFC) and clock ticks
+# (0xF8) go to the USB MIDI sink only — the fluid synth and the Wavetable
+# aren't meant to receive these. Both default OFF so a user plugging a new
+# sequencer in doesn't see unexpected sync traffic.
+send_midi_transport = False
+send_midi_clock = False
+_last_playing = False
+midi_clock = MidiClock(lambda: usb_midi)
+
 
 def _set_midi_local(enabled: bool) -> bool:
     global midi_local_enabled
@@ -98,6 +108,25 @@ def _on_step(step: int):
 
 
 def _on_transport(playing: bool, step: int):
+    global _last_playing
+    # MIDI sync broadcast: edge-trigger the transport bytes. Start vs
+    # Continue is decided by whether the sequencer is at step 0 at the
+    # moment we transition to playing (stop() rewinds to 0, pause() leaves
+    # position alone), which matches the spec's Start=from-top /
+    # Continue=from-wherever distinction well enough for a first pass.
+    if send_midi_transport and usb_midi.enabled and playing != _last_playing:
+        try:
+            if playing:
+                if step == 0:
+                    usb_midi.send_transport_start()
+                else:
+                    usb_midi.send_transport_continue()
+            else:
+                usb_midi.send_transport_stop()
+        except Exception as e:
+            print(f"[smut] midi transport err: {e}")
+    _last_playing = playing
+    midi_clock.set_playing(playing)
     broadcaster.send_all_threadsafe({
         "type": "transport", "playing": playing, "step": step
     })
@@ -153,6 +182,8 @@ def _collect_state() -> dict:
                 "channel": usb_midi.channel,
                 "device_index": usb_midi._device_index,
             },
+            "midi_transport": send_midi_transport,
+            "midi_clock": send_midi_clock,
         },
     }
 
@@ -192,7 +223,7 @@ def _apply_audio_settings(a: dict):
 
 def _apply_routing_settings(r: dict):
     """Captured at startup; the actual port open happens after midi_out.open()."""
-    global midi_local_enabled, _pending_usb_cfg
+    global midi_local_enabled, _pending_usb_cfg, send_midi_transport, send_midi_clock
     if not isinstance(r, dict):
         return
     if isinstance(r.get("midi_local"), bool):
@@ -204,6 +235,10 @@ def _apply_routing_settings(r: dict):
             "channel": int(u.get("channel", UsbMidiOut.DEFAULT_CHANNEL)),
             "device_index": u.get("device_index"),
         }
+    if isinstance(r.get("midi_transport"), bool):
+        send_midi_transport = r["midi_transport"]
+    if isinstance(r.get("midi_clock"), bool):
+        send_midi_clock = r["midi_clock"]
 
 
 _pending_usb_cfg: Optional[dict] = None
@@ -287,6 +322,10 @@ async def lifespan(app: FastAPI):
     if not midi_local_enabled and midi_out in midi.sinks:
         midi.remove(midi_out)
     sequencer.start()
+    midi_clock.set_bpm(song.bpm)
+    midi_clock.set_playing(sequencer.is_playing)
+    midi_clock.set_enabled(send_midi_clock)
+    midi_clock.start()
     ip = _lan_ip()
     print(f"[smut] on http://{ip}:8765  (also http://localhost:8765)")
     saver_task = asyncio.create_task(_save_loop())
@@ -300,6 +339,7 @@ async def lifespan(app: FastAPI):
             pass
         audio_streamer.stop()
         sequencer.shutdown()
+        midi_clock.shutdown()
         midi_out.close()
         usb_midi.close()
         _save_state_now()
@@ -359,7 +399,8 @@ def _handle_edit(msg: dict) -> bool:
         bpm = max(20, min(300, int(msg["bpm"])))
         with song.lock:
             song.bpm = bpm
-            return True
+        midi_clock.set_bpm(bpm)
+        return True
     elif t == "nudge_program":
         delta = int(msg["delta"])
         with song.lock:
@@ -484,6 +525,17 @@ def _handle_edit(msg: dict) -> bool:
             print(f"[smut] usb_midi err: {e}")
         broadcaster.send_all_threadsafe({"type": "routing", **_routing_snapshot()})
         return False
+    elif t == "midi_transport":
+        global send_midi_transport
+        send_midi_transport = bool(msg.get("enabled", False))
+        broadcaster.send_all_threadsafe({"type": "routing", **_routing_snapshot()})
+        return False
+    elif t == "midi_clock":
+        global send_midi_clock
+        send_midi_clock = bool(msg.get("enabled", False))
+        midi_clock.set_enabled(send_midi_clock)
+        broadcaster.send_all_threadsafe({"type": "routing", **_routing_snapshot()})
+        return False
     return False
 
 
@@ -491,6 +543,8 @@ def _routing_snapshot() -> dict:
     return {
         "midi_local": midi_local_enabled,
         "usb_midi": usb_midi.status(),
+        "midi_transport": send_midi_transport,
+        "midi_clock": send_midi_clock,
     }
 
 

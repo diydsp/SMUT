@@ -107,6 +107,11 @@ const opusDtxEl        = document.getElementById('opusDtx');
 const opusDtxLabelEl   = document.getElementById('opusDtxLabel');
 const dtxCellEl        = document.getElementById('dtxCell');
 const dragHudEl        = document.getElementById('dragHud');
+const stepsPerRowEl    = document.getElementById('stepsPerRow');
+const midiTransportEl      = document.getElementById('midiTransport');
+const midiTransportLabelEl = document.getElementById('midiTransportLabel');
+const midiClockEl          = document.getElementById('midiClock');
+const midiClockLabelEl     = document.getElementById('midiClockLabel');
 
 // --- tabs (song / audio) ---
 const tabButtons = document.querySelectorAll('.tab-btn');
@@ -133,6 +138,25 @@ try {
   const saved = localStorage.getItem('smut.tab');
   if (saved && tabPanels[saved]) selectTab(saved);
 } catch {}
+
+// --- steps per row ---
+// User-configurable grid width. Saved per-browser. Default 16 keeps the
+// original one-row layout; drop to 8/4/2 to zoom in on a section.
+function applyStepsPerRow(n) {
+  n = Math.max(1, Math.min(16, Math.floor(Number(n) || 16)));
+  track.style.setProperty('--cols', String(n));
+  if (stepsPerRowEl && stepsPerRowEl.value !== String(n)) stepsPerRowEl.value = String(n);
+  try { localStorage.setItem('smut.cols', String(n)); } catch {}
+}
+try {
+  const saved = parseInt(localStorage.getItem('smut.cols'), 10);
+  if (saved >= 1 && saved <= 16) applyStepsPerRow(saved);
+  else applyStepsPerRow(16);
+} catch { applyStepsPerRow(16); }
+if (stepsPerRowEl) {
+  stepsPerRowEl.addEventListener('input', () => applyStepsPerRow(stepsPerRowEl.value));
+  stepsPerRowEl.addEventListener('change', () => applyStepsPerRow(stepsPerRowEl.value));
+}
 
 // --- phone detection ---
 // We call something a "phone" when it's touch-capable AND the viewport is
@@ -330,8 +354,8 @@ function buildCells(count) {
     cell.addEventListener('pointerup', endDrag);
     cell.addEventListener('pointercancel', endDrag);
 
+    // Only track focus gain — blur does NOT clear the cursor.
     cell.addEventListener('focus', updateFocus);
-    cell.addEventListener('blur',  updateFocus);
 
     cell.addEventListener('keydown', (e) => {
       if (!state) return;
@@ -472,23 +496,97 @@ function onVizClick(e) {
   } else {
     _vizClickCycle = { key: '', idx: -1 };
     target = columnStep;
+    // Empty-slot click on a disabled step propagates through to a toggle,
+    // matching what clicking the cell twice would do but in one tap.
+    const s = state.steps[columnStep];
+    if (s && !s.enabled) send({ type: 'toggle', step: columnStep });
   }
   const cell = cells[target];
   if (cell) cell.focus();
 }
 const vizSvg = document.getElementById('viz');
+// --- viz drag passthrough ---
+// Pointerdown on the viz identifies the step column under the cursor and
+// forwards every pointermove to that step's drag editor (same math as the
+// cell drag). Pointerup with no motion delegates to onVizClick so taps
+// still focus (and toggle disabled steps). Thus the viz acts as a thin
+// proxy for whatever row of the main grid it's drawn over.
+let vizDrag = null;
 if (vizSvg) {
   vizSvg.style.cursor = 'pointer';
-  vizSvg.addEventListener('click', onVizClick);
+  vizSvg.addEventListener('pointerdown', (e) => {
+    if (!state || !cells.length) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const r = vizSvg.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const vbX = (e.clientX - r.left) / r.width * 160;
+    const vbY = (e.clientY - r.top)  / r.height * 24;
+    const columnStep = Math.max(0, Math.min(cells.length - 1, Math.floor(vbX / 10)));
+    const hits = vizNotesAt(vbX, vbY, state.steps);
+    const target = hits.length ? hits[0] : columnStep;
+    vizDrag = {
+      startX: e.clientX, startY: e.clientY,
+      lastXUnits: 0, lastYUnits: 0,
+      step: target, pointerId: e.pointerId, hudShown: false,
+      clickX: e.clientX, clickY: e.clientY,
+    };
+    const s0 = state.steps[target];
+    dragPred = s0 ? { note: s0.note, velocity: s0.velocity, on_time: s0.on_time, microtiming: s0.microtiming } : null;
+    try { vizSvg.setPointerCapture(e.pointerId); } catch {}
+    if (e.pointerType === 'touch') e.preventDefault();
+  });
+  vizSvg.addEventListener('pointermove', (e) => {
+    if (!vizDrag) return;
+    const dx = e.clientX - vizDrag.startX;
+    const dy = e.clientY - vizDrag.startY;
+    const xUnits = Math.trunc(dx / DRAG_PX_PER_UNIT[dragX]);
+    const yUnits = -Math.trunc(dy / DRAG_PX_PER_UNIT[dragY]);
+    const xDelta = xUnits - vizDrag.lastXUnits;
+    const yDelta = yUnits - vizDrag.lastYUnits;
+    if (xDelta !== 0) { fireAxisDelta(dragX, vizDrag.step, xDelta); dragPredApply(dragX, xDelta); }
+    if (yDelta !== 0) { fireAxisDelta(dragY, vizDrag.step, yDelta); dragPredApply(dragY, yDelta); }
+    vizDrag.lastXUnits = xUnits;
+    vizDrag.lastYUnits = yUnits;
+    if (xDelta || yDelta) {
+      if (!vizDrag.hudShown) { showDragHud(vizDrag.step); vizDrag.hudShown = true; }
+      else updateDragHud(vizDrag.step);
+    }
+  });
+  const vizEnd = (e) => {
+    if (!vizDrag) return;
+    const moved = Math.abs(vizDrag.lastXUnits) > 0 || Math.abs(vizDrag.lastYUnits) > 0;
+    if (!moved) {
+      // Pass through to the ordinary click handler (focus, cycle, empty-slot toggle).
+      onVizClick({ clientX: vizDrag.clickX, clientY: vizDrag.clickY });
+    }
+    try { vizSvg.releasePointerCapture(e.pointerId); } catch {}
+    vizDrag = null;
+    dragPred = null;
+    hideDragHud();
+  };
+  vizSvg.addEventListener('pointerup', vizEnd);
+  vizSvg.addEventListener('pointercancel', vizEnd);
 }
 
-function updateFocus() {
-  const ae = document.activeElement;
-  focusedStep = (ae && ae.classList && ae.classList.contains('cell'))
-    ? parseInt(ae.dataset.step, 10) : -1;
+// Cursor state is OWN state, not derived from DOM focus — so clicking a
+// control outside the grid (BPM, server-control toggles) doesn't clear
+// the highlighted step. The .cursor class on the current cell drives the
+// halo; keyboard focus still follows (because arrow-key handlers need it),
+// but losing focus never clears the cursor.
+function setCursor(step) {
+  if (step === focusedStep) return;
+  for (const c of cells) c.classList.remove('cursor');
+  focusedStep = step;
+  if (step >= 0 && cells[step]) cells[step].classList.add('cursor');
   renderVizNotes();
   renderVizCursor();
   updateSelInfo();
+}
+function updateFocus() {
+  const ae = document.activeElement;
+  if (ae && ae.classList && ae.classList.contains('cell')) {
+    setCursor(parseInt(ae.dataset.step, 10));
+  }
 }
 
 function renderState() {
@@ -906,6 +1004,14 @@ function applyRouting(r) {
     midiLocalLabelEl.textContent = r.midi_local ? 'on' : 'off';
   }
   if (r.usb_midi) applyUsbMidi(r.usb_midi);
+  if (midiTransportEl && typeof r.midi_transport === 'boolean' && !midiTransportEl.matches(':focus')) {
+    midiTransportEl.checked = r.midi_transport;
+    midiTransportLabelEl.textContent = r.midi_transport ? 'on' : 'off';
+  }
+  if (midiClockEl && typeof r.midi_clock === 'boolean' && !midiClockEl.matches(':focus')) {
+    midiClockEl.checked = r.midi_clock;
+    midiClockLabelEl.textContent = r.midi_clock ? 'on' : 'off';
+  }
 }
 
 function applyUsbMidi(u) {
@@ -996,6 +1102,18 @@ usbMidiChannelEl.addEventListener('change', () => {
   const ch = parseInt(usbMidiChannelEl.value, 10);
   if (!isNaN(ch)) send({ type: 'usb_midi', channel: ch });
 });
+if (midiTransportEl) {
+  midiTransportEl.addEventListener('change', () => {
+    midiTransportLabelEl.textContent = midiTransportEl.checked ? 'on' : 'off';
+    send({ type: 'midi_transport', enabled: midiTransportEl.checked });
+  });
+}
+if (midiClockEl) {
+  midiClockEl.addEventListener('change', () => {
+    midiClockLabelEl.textContent = midiClockEl.checked ? 'on' : 'off';
+    send({ type: 'midi_clock', enabled: midiClockEl.checked });
+  });
+}
 
 function applyMixerChannels(chans) {
   applyChannel('capture', chans.capture, gainCaptureEl, gainCaptureValEl, muteCaptureEl, descCaptureEl);
