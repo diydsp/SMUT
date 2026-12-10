@@ -225,10 +225,14 @@ class Sequencer:
                     # halfway through sending a note_on, the main thread's
                     # panic has already completed and the new voice is now
                     # hanging. Re-panic from inside the sequencer thread so
-                    # the race can't leak a held note past Stop.
+                    # the race can't leak a held note past Stop. We use
+                    # self.panic() (not self.midi.panic()) so the sequencer-
+                    # level _active_notes set gets cleared too — otherwise
+                    # a stale entry there would trip the do_note_on guard
+                    # on the very next play.
                     if not self.is_playing:
                         try:
-                            self.midi.panic()
+                            self.panic()
                         except Exception as e:
                             print("[seq] post-stop panic err:", e)
                         break

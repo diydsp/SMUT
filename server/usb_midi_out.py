@@ -317,13 +317,26 @@ class UsbMidiOut:
         self.send_realtime(0xFC)
 
     def panic(self):
-        """Every channel: note-offs for tracked notes, then CC 123 + CC 120."""
+        """Nuclear silence for stuck notes from any source — the sequencer,
+        a MIDI-clock-driven arpeggiator on the synth, a prior session we
+        never cleaned up, anything.
+
+        Order matters:
+          1. note_offs for every note we *think* is held, so a compliant
+             synth hears an exact release even if it ignores CC 123/120;
+          2. blanket note_off across all 128 pitches on self.channel, which
+             catches notes the synth is holding that we never sent (e.g.
+             an arpeggiator chord retained after Transport Stop);
+          3. CC 123 / 120 on every channel as the standard general panic.
+        """
         if not self.enabled:
             return
         with self._lock:
             for ch, note in list(self._active_notes):
                 self._shortmsg(0x80 | ch | (note << 8))
             self._active_notes.clear()
+        for note in range(128):
+            self._shortmsg(0x80 | self.channel | (note << 8))
         for ch in range(16):
             self._send_cc(ch, 123, 0)  # All Notes Off
             self._send_cc(ch, 120, 0)  # All Sound Off
