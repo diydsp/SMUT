@@ -17,11 +17,17 @@ Routing contract:
 """
 from __future__ import annotations
 
+import os
 import platform
 import threading
 from typing import Optional
 
 _IS_WINDOWS = platform.system() == "Windows"
+# Set SMUT_MIDI_TRACE=1 before launching to dump every byte sent to the
+# USB MIDI port. Prints the wire bytes exactly as they'll hit the device,
+# which is what you need to diagnose running-status or real-time-mid-
+# message issues when an external MIDI monitor can't share the port.
+_TRACE = os.environ.get("SMUT_MIDI_TRACE") == "1"
 
 if _IS_WINDOWS:
     import ctypes
@@ -75,6 +81,35 @@ if _IS_WINDOWS:
 else:
     def list_output_ports() -> list[tuple[int, str]]:
         return []
+
+
+def _trace_bytes(packed: int) -> None:
+    """Dump the bytes midiOutShortMsg will transmit for a packed DWORD.
+    Windows decides message length from the status byte; mirror that so
+    the trace matches what actually leaves the port.
+    """
+    import time as _time
+    status = packed & 0xFF
+    if status >= 0xF8:          # System real-time: 1 byte
+        n = 1
+    elif status == 0xF0:         # SysEx: not via shortmsg
+        n = 1
+    elif status in (0xF1, 0xF3): # 2-byte system common
+        n = 2
+    elif status == 0xF2:         # 3-byte system common
+        n = 3
+    elif status in (0xF4, 0xF5, 0xF6, 0xF7):  # system common/misc 1-byte
+        n = 1
+    else:
+        high = status & 0xF0
+        if high in (0xC0, 0xD0): # program change / channel aftertouch: 2 bytes
+            n = 2
+        else:                     # note on/off, poly AT, CC, pitch bend: 3 bytes
+            n = 3
+    hexed = " ".join(f"{(packed >> (8 * i)) & 0xFF:02X}" for i in range(n))
+    t = f"{_time.perf_counter():.4f}"
+    tname = threading.current_thread().name
+    print(f"[midi-trace t={t} th={tname}] {hexed}", flush=True)
 
 
 class UsbMidiOut:
@@ -354,6 +389,8 @@ class UsbMidiOut:
             except Exception as e:
                 self.last_error = f"midiOutShortMsg: {e}"
                 return False
+            if _TRACE:
+                _trace_bytes(packed)
         if rc != 0:
             self.last_error = f"midiOutShortMsg rc={_err_text(rc)}"
             return False
